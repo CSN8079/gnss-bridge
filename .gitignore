@@ -1,0 +1,35 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+.kotlin/
+
+# Android / IDE
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine configuration (contains the local Android SDK path)
+local.properties
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build outputs
+*.apk
+*.aab
+*.apk.idsig
+*.hprof
+
+# Signing material — never commit real keystores
+*.jks
+*.keystore
+!debug.keystore
+
+# Secrets / pairing data dumps
+secrets/
+*.pem
+*.key
