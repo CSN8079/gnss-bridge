@@ -1,0 +1,148 @@
+package io.github.csn8079.gnssbridge.session
+
+import io.github.csn8079.gnssbridge.proto.Frame
+import io.github.csn8079.gnssbridge.proto.FrameCodec
+import io.github.csn8079.gnssbridge.proto.FrameReader
+import io.github.csn8079.gnssbridge.proto.ProtocolException
+import io.github.csn8079.gnssbridge.proto.SecureChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.BufferedOutputStream
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Plumbing shared by the sender-side and receiver-side halves of a session over one [Link]:
+ * a framed reader, a queue-backed writer and an idle watchdog.
+ *
+ * Writes go through a bounded queue so that a slow peer never blocks the location thread;
+ * when the queue overflows the oldest frame is dropped, which for a live position stream is
+ * exactly the right frame to lose.
+ */
+abstract class WireSession(
+    protected val scope: CoroutineScope,
+    protected val link: Link,
+    protected val log: (String) -> Unit,
+    /** Silence longer than this ends the session (the PIN prompt suspends the check). */
+    idleTimeoutMs: Long = IDLE_TIMEOUT_MS,
+) {
+    protected val reader: FrameReader = FrameReader(link.inputStream)
+    protected var channel: SecureChannel? = null
+
+    private val output = BufferedOutputStream(link.outputStream, 16 * 1024)
+    private val outbox = Channel<ByteArray>(capacity = OUTBOX_CAPACITY, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val writeLock = Any()
+    private val sendLock = Any()
+    private val pendingWrites = AtomicInteger()
+    private var writerJob: Job? = null
+
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    private var lastActivityMs = nowMs()
+
+    @Volatile
+    protected var watchdogPaused: Boolean = false
+
+    /** How long the peer may stay silent before the watchdog drops the session. */
+    @Volatile
+    var idleTimeoutMs: Long = idleTimeoutMs
+
+    val isOpen: Boolean get() = !closed
+
+    /** Monotonic clock shared by the watchdog and RTT bookkeeping, in milliseconds. */
+    protected fun nowMs(): Long = System.nanoTime() / 1_000_000
+
+    protected fun touch() {
+        lastActivityMs = nowMs()
+    }
+
+    protected fun writeRaw(bytes: ByteArray) {
+        synchronized(writeLock) {
+            output.write(bytes)
+            output.flush()
+        }
+    }
+
+    protected fun startWriter() {
+        writerJob = scope.launch(Dispatchers.IO) {
+            for (bytes in outbox) {
+                try {
+                    writeRaw(bytes)
+                    pendingWrites.decrementAndGet()
+                } catch (e: IOException) {
+                    log("${link.description}: write failed ($e)")
+                    close()
+                    break
+                }
+            }
+        }
+    }
+
+    /** Seals and queues a frame under one lock so that GCM counters follow transmission order. */
+    protected fun sendEncrypted(type: Int, payload: ByteArray): Boolean {
+        val secure = channel ?: return false
+        if (closed) return false
+        synchronized(sendLock) {
+            val sealed = secure.seal(type, payload)
+            val queued = outbox.trySend(FrameCodec.encode(sealed.type, sealed.payload)).isSuccess
+            if (queued) pendingWrites.incrementAndGet()
+            return queued
+        }
+    }
+
+    /** Reads the next frame and authenticates it. Everything after the handshake is sealed. */
+    protected fun readEncrypted(): Frame {
+        val frame = reader.read()
+        touch()
+        val secure = channel ?: throw ProtocolException("frame received before keys were negotiated")
+        return secure.open(frame)
+    }
+
+    /** Seals a handshake frame for immediate writing. */
+    protected fun sealNow(type: Int, payload: ByteArray): ByteArray {
+        val sealed = checkNotNull(channel) { "keys not negotiated yet" }.seal(type, payload)
+        return FrameCodec.encode(sealed.type, sealed.payload)
+    }
+
+    /**
+     * Tears the link down. Queued frames still get a brief chance to reach the peer, so that a
+     * BYE acknowledgement is not lost to a race with the socket close.
+     */
+    fun close() {
+        if (closed) return
+        closed = true
+        val deadline = System.nanoTime() + DRAIN_TIMEOUT_MS * 1_000_000
+        while (pendingWrites.get() > 0 && writerJob?.isActive == true && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+        }
+        writerJob?.cancel()
+        runCatching { link.close() }.onFailure { log("${link.description}: close failed ($it)") }
+    }
+
+    protected fun launchWatchdog(): Job = scope.launch {
+        while (isActive) {
+            delay(WATCHDOG_PERIOD_MS)
+            if (closed) break
+            if (!watchdogPaused && nowMs() - lastActivityMs > idleTimeoutMs) {
+                log("${link.description}: peer silent for ${idleTimeoutMs / 1000} s")
+                close()
+                break
+            }
+        }
+    }
+
+    companion object {
+        const val IDLE_TIMEOUT_MS = 20_000L
+        const val OUTBOX_CAPACITY = 512
+        private const val WATCHDOG_PERIOD_MS = 1_000L
+        private const val DRAIN_TIMEOUT_MS = 300L
+    }
+}

@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GNSS Bridge</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_sender">Sender</string>
+    <string name="nav_receiver">Receiver</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_diagnostics">Diagnostics</string>
+
+    <!-- Common actions -->
+    <string name="action_start">Start</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_change">Change</string>
+    <string name="action_save">Save</string>
+    <string name="action_save_address">Save address</string>
+    <string name="action_grant">Allow</string>
+    <string name="action_fix">Fix</string>
+    <string name="action_enable">Turn on</string>
+    <string name="action_open">Open</string>
+    <string name="action_recheck">Check again</string>
+    <string name="action_scan">Scan QR code</string>
+    <string name="action_show_qr">Show QR code</string>
+    <string name="action_hide_qr">Hide QR code</string>
+    <string name="action_hotspot_settings">Hotspot settings</string>
+    <string name="action_disconnect">Disconnect</string>
+    <string name="action_forget">Forget</string>
+    <string name="action_close">Close</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_share">Share</string>
+    <string name="action_pick_bluetooth">Choose Bluetooth device</string>
+    <string name="action_start_readback">Start read-back</string>
+    <string name="action_stop_readback">Stop read-back</string>
+    <string name="action_app_details">App info</string>
+    <string name="action_developer_options">Developer options</string>
+
+    <string name="status_stopped">Stopped</string>
+    <string name="value_none">—</string>
+    <string name="value_unknown_device">Unnamed device</string>
+    <string name="toast_copied">Copied</string>
+    <string name="toast_no_settings_page">The system does not provide this settings page</string>
+
+    <!-- Section titles -->
+    <string name="section_control">Status</string>
+    <string name="section_position">Current position</string>
+    <string name="section_connection">Connection</string>
+    <string name="section_link">Connection</string>
+    <string name="section_mock">Mock location</string>
+    <string name="section_receivers">Connected receivers</string>
+    <string name="section_paired">Paired devices</string>
+    <string name="section_paired_phones">Paired phones</string>
+
+    <!-- Home -->
+    <string name="home_tagline">Streams the phone\'s satellite position to a tablet so that navigation and other apps work as if it had a GPS chip.</string>
+    <string name="home_this_device">This device</string>
+    <string name="home_gnss_present">This device has a GNSS chip, which makes it a good sender (phone).</string>
+    <string name="home_gnss_absent">This device has no GNSS chip, which makes it a good receiver (tablet).</string>
+    <string name="home_gnss_unknown">Could not tell whether this device has a GNSS chip; pick whichever role you need.</string>
+    <string name="home_role_sender">Sender (phone)</string>
+    <string name="home_role_sender_desc">Reads this device\'s satellite position and streams it, encrypted, to paired tablets.</string>
+    <string name="home_role_receiver">Receiver (tablet)</string>
+    <string name="home_role_receiver_desc">Receives the phone\'s position and publishes it as the system-wide GPS position.</string>
+    <string name="home_open">Open</string>
+    <string name="home_permissions">Checks before you start</string>
+    <string name="perm_precise_location">Precise location permission</string>
+    <string name="perm_precise_hint">The sender needs it to read satellite positions.</string>
+    <string name="perm_approx_only">Only \"approximate\" location is allowed. Change it to \"precise\" in the app info.</string>
+    <string name="perm_notifications">Notification permission</string>
+    <string name="perm_notifications_hint">Keeps a status entry in the notification shade.</string>
+    <string name="perm_location_switch">System location switch</string>
+    <string name="perm_location_switch_hint">The device\'s master location switch is off.</string>
+    <string name="perm_mock">Mock location app</string>
+    <string name="perm_mock_ready">Active: other apps can read the streamed position.</string>
+    <string name="perm_mock_hint">The receiver must be selected as the \"mock location app\" on this device.</string>
+    <string name="perm_mock_unknown">The system does not expose this setting; it can only be confirmed by starting the receiver.</string>
+    <string name="home_howto">How to use</string>
+    <string name="howto_step_1">Install this app on both devices. Turn on the phone\'s hotspot and connect the tablet to it.</string>
+    <string name="howto_step_2">Phone: open \"Sender\", allow precise location and tap \"Start\".</string>
+    <string name="howto_step_3">Tablet: select this app as the \"mock location app\" in developer options, then open \"Receiver\" and tap \"Start\".</string>
+    <string name="howto_step_4">Enter the six-digit pairing code shown on the phone the first time (or scan the QR code). Later connections are automatic.</string>
+
+    <!-- Sender -->
+    <string name="sender_title">Sender</string>
+    <string name="sender_subtitle">Reads this device\'s satellite position and streams it, encrypted, to paired tablets.</string>
+    <string name="sender_status_location_off">System location is off</string>
+    <string name="sender_status_searching">Searching for satellites…</string>
+    <string name="sender_status_waiting">Waiting for a tablet…</string>
+    <string name="sender_status_streaming">Streaming to %1$d device(s)</string>
+    <string name="sender_waiting_gnss">No position yet. Wait near a window or outdoors, and make sure system location is on.</string>
+    <string name="sender_hint_precise">Location is granted, but only \"approximate\". The sender needs \"precise\" to read satellite positions.</string>
+    <string name="sender_hint_location_off">This device\'s location switch is off, so no position can be read.</string>
+    <string name="sender_before_start">Before you start</string>
+    <string name="sender_tip_hotspot">Tablet connectivity: turn on the hotspot and connect the tablet to it; the tablet then finds the phone by itself. A shared Wi-Fi works too.</string>
+    <string name="sender_tip_pair">The first time, the tablet needs the six-digit pairing code shown here, or a scan of the QR code.</string>
+    <string name="sender_tip_battery">Background survival: set this app\'s battery usage to \"unrestricted\" and allow auto-start in system settings, so streaming survives the screen turning off.</string>
+    <string name="sender_no_address">No network address yet. It appears here once the hotspot or Wi-Fi is on.</string>
+    <string name="sender_no_receivers">No device connected yet. Start the receiver on the tablet.</string>
+    <string name="sender_pin_hint">The pairing code is only for the first connection of a new device; changing it leaves paired devices alone.</string>
+    <string name="sender_error_no_precise_location">Without precise location permission the satellite position cannot be read.</string>
+    <string name="sender_error_port_in_use">TCP port %1$d is taken, so the tablet cannot connect over the network for now. Pick another port in Settings.</string>
+    <string name="sender_error_bluetooth">The Bluetooth channel could not start. Make sure Bluetooth is on.</string>
+    <string name="status_tcp_listening">TCP port %1$d listening</string>
+    <string name="status_tcp_down">TCP port %1$d not listening</string>
+    <string name="status_udp_on">Auto-discovery is on</string>
+    <string name="status_udp_off">Auto-discovery unavailable (manual addresses still work)</string>
+    <string name="status_bluetooth_on">Bluetooth channel is on</string>
+    <string name="status_bluetooth_starting">Bluetooth channel is off</string>
+    <string name="label_addresses">Addresses of this device (tap to copy)</string>
+    <string name="label_pin">Pairing code</string>
+    <string name="qr_hint">Scan with \"Receiver → Scan QR code\" on the tablet: address and pairing code are filled in automatically.</string>
+    <string name="qr_content_description">Pairing QR code</string>
+    <string name="peer_detail">RTT %1$s ms · %2$d frames sent</string>
+
+    <!-- Receiver -->
+    <string name="receiver_title">Receiver</string>
+    <string name="receiver_subtitle">Finds the phone and publishes its position as this device\'s system GPS position.</string>
+    <string name="receiver_status_searching">Searching for the phone…</string>
+    <string name="receiver_status_need_pin">Pairing code needed</string>
+    <string name="receiver_status_pairing">Pairing…</string>
+    <string name="receiver_status_connected">Connected to %1$s</string>
+    <string name="receiver_status_stale">Signal from %1$s lost</string>
+    <string name="receiver_status_no_mock">Connected to %1$s, but mock location is not active</string>
+    <string name="receiver_trying">Trying: %1$s</string>
+    <string name="receiver_error_not_found">The phone was not found. Make sure its sender is running and both devices are on the same hotspot or Wi-Fi.</string>
+    <string name="receiver_hint_start">Tap \"Start\" to look for the phone.</string>
+    <string name="receiver_hint_hotspot">The easiest way: connect this device to the phone\'s hotspot and it is found automatically.</string>
+    <string name="receiver_hint_pin">Enter the six-digit pairing code shown on the phone\'s \"Sender\" screen in the dialog.</string>
+    <string name="receiver_hint_location_switch">This device\'s location switch is off, so other apps cannot receive positions.</string>
+    <string name="receiver_hint_not_injected">%1$d positions were received but not handed to the system, because mock location is not active.</string>
+    <string name="receiver_stale">No position for %1$s; apps may no longer be updating.</string>
+    <string name="receiver_waiting_fix">Connected, waiting for the first position…</string>
+    <string name="receiver_no_paired">No paired phone yet.</string>
+    <string name="mock_ready">Active (%1$s). Other apps read the phone\'s position.</string>
+    <string name="mock_not_ready">Not active: other apps on this device still cannot read the phone\'s position.</string>
+    <string name="mock_step_developer_options">In \"Developer options → Select mock location app\", choose GNSS Bridge.</string>
+    <string name="mock_step_select">Come back here and tap \"Check again\". Also make sure the system location switch is on.</string>
+    <string name="mock_step_adb">Cannot find that option? This command from a computer works too (USB debugging required):</string>
+    <string name="mode_auto">Auto</string>
+    <string name="mode_manual">Manual address</string>
+    <string name="mode_bluetooth">Bluetooth</string>
+    <string name="scan_prompt">Point at the QR code shown on the phone</string>
+    <string name="scan_invalid">That is not a GNSS Bridge pairing code.</string>
+    <string name="bt_pick_title">Choose the phone</string>
+    <string name="bt_pick_empty">No paired Bluetooth devices yet. Pair the phone in the system Bluetooth settings first.</string>
+    <string name="bt_open_settings">Open Bluetooth settings</string>
+    <string name="bt_off_hint">Bluetooth is off.</string>
+
+    <!-- Pairing prompt -->
+    <string name="pin_title">Enter pairing code</string>
+    <string name="pin_message">The phone shows a six-digit pairing code. Enter it to pair. This is only needed once.</string>
+    <string name="pin_wrong">That code is not right. Check the digits on the phone.</string>
+    <string name="pin_hint">Six digits</string>
+    <string name="pin_submit">OK</string>
+    <string name="pin_cancel">Cancel</string>
+
+    <!-- Field labels -->
+    <string name="label_phone">Phone</string>
+    <string name="label_device">Device</string>
+    <string name="label_transport">Transport</string>
+    <string name="label_latitude">Latitude</string>
+    <string name="label_longitude">Longitude</string>
+    <string name="label_accuracy">Accuracy</string>
+    <string name="label_speed">Speed</string>
+    <string name="label_altitude">Altitude</string>
+    <string name="label_bearing">Heading</string>
+    <string name="label_source">Source</string>
+    <string name="label_satellites">Satellites</string>
+    <string name="label_rate">Fix rate</string>
+    <string name="label_rtt">Round trip</string>
+    <string name="label_injected">Injected</string>
+    <string name="label_injected_total">Injected total</string>
+    <string name="label_connected_for">Connected</string>
+    <string name="label_phone_battery">Phone battery</string>
+    <string name="label_uptime">Uptime</string>
+    <string name="label_updated_with">Updated %1$s ago</string>
+    <string name="label_version">Version</string>
+    <string name="label_android">System</string>
+    <string name="label_app_version">App version</string>
+    <string name="label_mock_appop">Mock location grant (system record)</string>
+    <string name="label_providers">Location providers</string>
+    <string name="label_location_enabled">System location</string>
+    <string name="label_gnss_hardware">GNSS chip</string>
+
+    <!-- Units and values -->
+    <string name="unit_meters">%1$s m</string>
+    <string name="unit_kmh">%1$s km/h</string>
+    <string name="value_hz">%1$s Hz</string>
+    <string name="value_ms">%1$d ms</string>
+    <string name="value_satellites">%1$d of %2$d</string>
+    <string name="value_bearing">%1$s %2$d°</string>
+    <string name="value_seconds">%1$s s</string>
+    <string name="value_seconds_int">%1$d s</string>
+    <string name="source_gps">GPS</string>
+    <string name="source_network">Network</string>
+    <string name="source_fused">Fused</string>
+    <string name="source_other">Other</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Options shared by both roles; changes apply immediately.</string>
+    <string name="settings_section_sender">Sender</string>
+    <string name="settings_section_receiver">Receiver</string>
+    <string name="settings_section_network">Network</string>
+    <string name="settings_section_about">About</string>
+    <string name="setting_interval">Fix interval</string>
+    <string name="setting_interval_summary">How often to ask the system for a position. Shorter is more responsive and uses more battery; the real rate depends on the phone\'s GNSS chip.</string>
+    <string name="setting_include_network">Also send network fixes</string>
+    <string name="setting_include_network_summary">Indoors or without satellites the tablet still gets a rough position.</string>
+    <string name="setting_forward_nmea_sender">Send NMEA sentences</string>
+    <string name="setting_forward_nmea_sender_summary">Also forwards the raw NMEA output of the phone, for diagnostics or other software.</string>
+    <string name="setting_bluetooth_channel">Enable Bluetooth channel</string>
+    <string name="setting_bluetooth_channel_summary">Lets a tablet connect over Bluetooth instead of Wi-Fi, handy when it has its own internet. Needs the \"nearby devices\" permission.</string>
+    <string name="setting_keep_awake">Keep running with the screen off</string>
+    <string name="setting_keep_awake_summary">Prevents the phone from sleeping after the screen turns off, so the stream stays continuous. Uses more battery.</string>
+    <string name="setting_autostart_sender">Start the sender after boot</string>
+    <string name="setting_autostart_receiver">Start the receiver after boot</string>
+    <string name="setting_autostart_summary">Resumes after a reboot if it was running before.</string>
+    <string name="setting_smoothing">Smoothing</string>
+    <string name="setting_smoothing_summary">Dead-reckons between fixes, turning 1 Hz into about 5 Hz. May drift slightly in tight turns.</string>
+    <string name="setting_stale">Signal lost after</string>
+    <string name="setting_stale_summary">Report the signal as lost when no position arrived for this long.</string>
+    <string name="setting_nmea_output">NMEA network output</string>
+    <string name="setting_nmea_output_summary">Re-broadcasts the phone\'s NMEA sentences over UDP for other software.</string>
+    <string name="setting_nmea_target">NMEA output address</string>
+    <string name="setting_nmea_target_hint">address:port, for example 255.255.255.255:10110</string>
+    <string name="setting_connect_mode">Connection mode</string>
+    <string name="setting_connect_mode_summary">\"Auto\" tries the QR/last address, then network gateways, then auto-discovery.</string>
+    <string name="setting_manual_target">Phone address</string>
+    <string name="setting_manual_target_hint">Shown under \"Addresses\" on the phone\'s Sender screen, for example 192.168.43.1:47890</string>
+    <string name="setting_bluetooth">Connect over Bluetooth</string>
+    <string name="setting_bluetooth_hint">Choose a paired phone</string>
+    <string name="setting_port">Port</string>
+    <string name="setting_port_hint">Both devices must use the same port (1024–65535).</string>
+    <string name="setting_port_hint_restart">The sender is running; the new port applies after the next start. Change it on both devices.</string>
+    <string name="about_body">GNSS Bridge uses Android\'s official mock location mechanism. No bootloader unlock and no root are needed. Injected positions carry the system\'s mock flag, so a few apps that detect mock locations (some ride-hailing or attendance apps) may refuse them.</string>
+
+    <!-- Diagnostics -->
+    <string name="diag_title">Diagnostics</string>
+    <string name="diag_subtitle">A system-level read-back, environment facts and the event log.</string>
+    <string name="diag_readback">System location read-back</string>
+    <string name="diag_readback_summary">This is what the system location service hands to an ordinary app, i.e. what navigation and other apps see. Needs location permission.</string>
+    <string name="diag_readback_count">%1$d received</string>
+    <string name="diag_readback_detail">accuracy %1$s · %2$s ago</string>
+    <string name="diag_mock">mock</string>
+    <string name="diag_real">real</string>
+    <string name="diag_environment">Environment</string>
+    <string name="diag_runtime">Runtime</string>
+    <string name="diag_sender">Sender</string>
+    <string name="diag_receiver">Receiver</string>
+    <string name="diag_sender_summary">%1$d connected · fix %2$s ago · %3$s Hz</string>
+    <string name="diag_log">Event log</string>
+    <string name="diag_log_empty">Nothing recorded yet.</string>
+    <string name="diag_share_subject">GNSS Bridge diagnostics</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_service">Running status</string>
+    <string name="notif_sender_title">GNSS Bridge · Sender</string>
+    <string name="notif_receiver_title">GNSS Bridge · Receiver</string>
+    <string name="notif_sender_starting">Starting…</string>
+    <string name="notif_sender_location_off">System location is off</string>
+    <string name="notif_sender_waiting">Waiting for a tablet</string>
+    <string name="notif_sender_no_fix">%1$d device(s) connected · searching for satellites</string>
+    <string name="notif_sender_streaming">Streaming to %1$d device(s) · accuracy %2$d m</string>
+    <string name="notif_receiver_starting">Starting…</string>
+    <string name="notif_receiver_searching">Searching for the phone…</string>
+    <string name="notif_receiver_pairing">Waiting for the pairing code</string>
+    <string name="notif_receiver_no_mock">Connected, but mock location is not active</string>
+    <string name="notif_receiver_stale">Signal from %1$s lost</string>
+    <string name="notif_receiver_active">Using the position of %1$s</string>
+
+    <!-- Log messages that are shown to the user -->
+    <string name="log_stopped_by_user">stopped by user</string>
+</resources>

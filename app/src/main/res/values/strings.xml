@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GNSS流转</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">首页</string>
+    <string name="nav_sender">发送端</string>
+    <string name="nav_receiver">接收端</string>
+    <string name="nav_settings">设置</string>
+    <string name="nav_diagnostics">诊断</string>
+
+    <!-- Common actions -->
+    <string name="action_start">启动</string>
+    <string name="action_stop">停止</string>
+    <string name="action_copy">复制</string>
+    <string name="action_change">更换</string>
+    <string name="action_save">保存</string>
+    <string name="action_save_address">保存地址</string>
+    <string name="action_grant">授权</string>
+    <string name="action_fix">去修改</string>
+    <string name="action_enable">去开启</string>
+    <string name="action_open">打开</string>
+    <string name="action_recheck">重新检测</string>
+    <string name="action_scan">扫码配对</string>
+    <string name="action_show_qr">显示二维码</string>
+    <string name="action_hide_qr">隐藏二维码</string>
+    <string name="action_hotspot_settings">热点设置</string>
+    <string name="action_disconnect">断开</string>
+    <string name="action_forget">忘记</string>
+    <string name="action_close">关闭</string>
+    <string name="action_clear">清空</string>
+    <string name="action_share">分享</string>
+    <string name="action_pick_bluetooth">选择蓝牙设备</string>
+    <string name="action_start_readback">开始回读</string>
+    <string name="action_stop_readback">停止回读</string>
+    <string name="action_app_details">应用信息</string>
+    <string name="action_developer_options">开发者选项</string>
+
+    <string name="status_stopped">未运行</string>
+    <string name="value_none">—</string>
+    <string name="value_unknown_device">未命名设备</string>
+    <string name="toast_copied">已复制</string>
+    <string name="toast_no_settings_page">系统没有提供这个设置页面</string>
+
+    <!-- Section titles -->
+    <string name="section_control">运行状态</string>
+    <string name="section_position">当前位置</string>
+    <string name="section_connection">连接信息</string>
+    <string name="section_link">连接</string>
+    <string name="section_mock">模拟位置</string>
+    <string name="section_receivers">已连接的接收端</string>
+    <string name="section_paired">已配对的设备</string>
+    <string name="section_paired_phones">已配对的手机</string>
+
+    <!-- Home -->
+    <string name="home_tagline">把手机的卫星定位实时流转到平板，让平板上的导航等应用像自带 GPS 一样工作。</string>
+    <string name="home_this_device">本机</string>
+    <string name="home_gnss_present">本机有卫星定位芯片，适合作发送端（手机）。</string>
+    <string name="home_gnss_absent">本机没有卫星定位芯片，适合作接收端（平板）。</string>
+    <string name="home_gnss_unknown">无法判断本机是否有卫星定位芯片，可按需要选择角色。</string>
+    <string name="home_role_sender">发送端（手机）</string>
+    <string name="home_role_sender_desc">读取本机的卫星定位，加密后实时发给已配对的平板。</string>
+    <string name="home_role_receiver">接收端（平板）</string>
+    <string name="home_role_receiver_desc">接收手机的定位，并注入为全系统都可使用的 GPS 位置。</string>
+    <string name="home_open">打开</string>
+    <string name="home_permissions">开始前的检查</string>
+    <string name="perm_precise_location">精确定位权限</string>
+    <string name="perm_precise_hint">发送端需要它来读取卫星定位。</string>
+    <string name="perm_approx_only">目前只允许了「大致位置」。请在应用信息里把定位权限改为「精确位置」。</string>
+    <string name="perm_notifications">通知权限</string>
+    <string name="perm_notifications_hint">用于在通知栏常驻显示运行状态。</string>
+    <string name="perm_location_switch">系统定位开关</string>
+    <string name="perm_location_switch_hint">设备的「位置信息」总开关没有打开。</string>
+    <string name="perm_mock">模拟位置应用</string>
+    <string name="perm_mock_ready">已生效：其它应用可以读到流转过来的定位。</string>
+    <string name="perm_mock_hint">接收端需要在本机被选为「模拟位置信息应用」。</string>
+    <string name="perm_mock_unknown">系统没有公开这项设置，启动接收端后才能确认是否生效。</string>
+    <string name="home_howto">使用方法</string>
+    <string name="howto_step_1">两台设备都安装本应用。手机打开热点，平板连上这个热点。</string>
+    <string name="howto_step_2">手机：进入「发送端」，允许精确定位，点「启动」。</string>
+    <string name="howto_step_3">平板：在开发者选项里把本应用设为「模拟位置信息应用」，再进入「接收端」点「启动」。</string>
+    <string name="howto_step_4">首次连接时输入手机上显示的 6 位配对码（或扫码），之后会自动重连。</string>
+
+    <!-- Sender -->
+    <string name="sender_title">发送端</string>
+    <string name="sender_subtitle">读取这台设备的卫星定位，加密后实时发送给已配对的平板。</string>
+    <string name="sender_status_location_off">系统定位未开启</string>
+    <string name="sender_status_searching">正在搜索卫星…</string>
+    <string name="sender_status_waiting">等待平板连接…</string>
+    <string name="sender_status_streaming">正在向 %1$d 台设备发送定位</string>
+    <string name="sender_waiting_gnss">还没有收到定位。请在户外或窗边等待，并确认系统定位已开启。</string>
+    <string name="sender_hint_precise">已拿到定位权限，但只是「大致位置」。发送端需要「精确位置」才能读到卫星定位。</string>
+    <string name="sender_hint_location_off">本机的「位置信息」开关没有打开，读不到定位。</string>
+    <string name="sender_before_start">开始之前</string>
+    <string name="sender_tip_hotspot">平板上网：打开本机热点并让平板连上，平板会自动发现手机。两台设备连同一个 Wi-Fi 也可以。</string>
+    <string name="sender_tip_pair">首次连接时，平板需要输入本页显示的 6 位配对码，或者扫描二维码。</string>
+    <string name="sender_tip_battery">后台保活：在系统设置里把本应用的省电策略设为「无限制」并允许自启动，熄屏后定位才不会中断。</string>
+    <string name="sender_no_address">还没有网络地址。打开热点或连上 Wi-Fi 后会显示在这里。</string>
+    <string name="sender_no_receivers">还没有设备连接。在平板上启动接收端即可。</string>
+    <string name="sender_pin_hint">配对码只用于新设备首次连接；更换后已配对的设备不受影响。</string>
+    <string name="sender_error_no_precise_location">没有精确位置权限，无法读取卫星定位。</string>
+    <string name="sender_error_port_in_use">TCP 端口 %1$d 已被占用，平板暂时无法通过网络连接。可在「设置」里换一个端口。</string>
+    <string name="sender_error_bluetooth">蓝牙通道启动失败，请确认蓝牙已开启。</string>
+    <string name="status_tcp_listening">TCP 端口 %1$d 监听中</string>
+    <string name="status_tcp_down">TCP 端口 %1$d 未监听</string>
+    <string name="status_udp_on">自动发现已开启</string>
+    <string name="status_udp_off">自动发现不可用（仍可手动输入地址连接）</string>
+    <string name="status_bluetooth_on">蓝牙通道已开启</string>
+    <string name="status_bluetooth_starting">蓝牙通道未开启</string>
+    <string name="label_addresses">本机地址（平板连接时使用，点按可复制）</string>
+    <string name="label_pin">配对码</string>
+    <string name="qr_hint">用平板上的「接收端 → 扫码配对」扫描：自动填好地址和配对码。</string>
+    <string name="qr_content_description">配对二维码</string>
+    <string name="peer_detail">往返延迟 %1$s ms · 已发送 %2$d 帧</string>
+
+    <!-- Receiver -->
+    <string name="receiver_title">接收端</string>
+    <string name="receiver_subtitle">找到手机，把它的定位注入为这台设备的系统 GPS 位置。</string>
+    <string name="receiver_status_searching">正在寻找手机…</string>
+    <string name="receiver_status_need_pin">需要输入配对码</string>
+    <string name="receiver_status_pairing">正在配对…</string>
+    <string name="receiver_status_connected">已连接 %1$s</string>
+    <string name="receiver_status_stale">%1$s 的信号中断</string>
+    <string name="receiver_status_no_mock">已连接 %1$s，但模拟位置未生效</string>
+    <string name="receiver_trying">正在尝试：%1$s</string>
+    <string name="receiver_error_not_found">没有找到手机。请确认手机上的发送端已启动，并且两台设备在同一个热点或 Wi-Fi 下。</string>
+    <string name="receiver_hint_start">点「启动」后开始寻找手机。</string>
+    <string name="receiver_hint_hotspot">最省事的方式：让这台设备连接手机的热点，会自动发现手机。</string>
+    <string name="receiver_hint_pin">请在弹出的窗口里输入手机「发送端」页面显示的 6 位配对码。</string>
+    <string name="receiver_hint_location_switch">这台设备的「位置信息」开关没有打开，其它应用收不到定位。</string>
+    <string name="receiver_hint_not_injected">已收到 %1$d 个定位，但因为模拟位置没有生效，没有交给系统。</string>
+    <string name="receiver_stale">已经 %1$s 没有收到定位，应用里显示的位置可能不再更新。</string>
+    <string name="receiver_waiting_fix">已连接，等待第一个定位…</string>
+    <string name="receiver_no_paired">还没有配对过的手机。</string>
+    <string name="mock_ready">已生效（%1$s）。其它应用读到的是手机的位置。</string>
+    <string name="mock_not_ready">未生效：这台设备上的其它应用还读不到手机的位置。</string>
+    <string name="mock_step_developer_options">在「开发者选项 → 选择模拟位置信息应用」里选择 GNSS流转。</string>
+    <string name="mock_step_select">设置完成后回到这里点「重新检测」。然后确认系统的「位置信息」开关是打开的。</string>
+    <string name="mock_step_adb">找不到这个选项？用电脑执行下面的命令也可以（需要打开 USB 调试）：</string>
+    <string name="mode_auto">自动</string>
+    <string name="mode_manual">手动地址</string>
+    <string name="mode_bluetooth">蓝牙</string>
+    <string name="scan_prompt">对准手机上显示的二维码</string>
+    <string name="scan_invalid">扫到的不是 GNSS流转 的配对二维码。</string>
+    <string name="bt_pick_title">选择手机</string>
+    <string name="bt_pick_empty">还没有已配对的蓝牙设备。请先在系统蓝牙设置里与手机配对。</string>
+    <string name="bt_open_settings">打开蓝牙设置</string>
+    <string name="bt_off_hint">蓝牙没有开启。</string>
+
+    <!-- Pairing prompt -->
+    <string name="pin_title">输入配对码</string>
+    <string name="pin_message">手机上显示了一个 6 位配对码，输入它完成配对。只需要这一次。</string>
+    <string name="pin_wrong">配对码不正确，请核对手机上的数字。</string>
+    <string name="pin_hint">6 位数字</string>
+    <string name="pin_submit">确定</string>
+    <string name="pin_cancel">取消</string>
+
+    <!-- Field labels -->
+    <string name="label_phone">手机</string>
+    <string name="label_device">设备</string>
+    <string name="label_transport">传输方式</string>
+    <string name="label_latitude">纬度</string>
+    <string name="label_longitude">经度</string>
+    <string name="label_accuracy">精度</string>
+    <string name="label_speed">速度</string>
+    <string name="label_altitude">海拔</string>
+    <string name="label_bearing">航向</string>
+    <string name="label_source">来源</string>
+    <string name="label_satellites">卫星</string>
+    <string name="label_rate">定位频率</string>
+    <string name="label_rtt">往返延迟</string>
+    <string name="label_injected">本次已注入</string>
+    <string name="label_injected_total">累计已注入</string>
+    <string name="label_connected_for">已连接</string>
+    <string name="label_phone_battery">手机电量</string>
+    <string name="label_uptime">运行时间</string>
+    <string name="label_updated_with">更新于 %1$s 前</string>
+    <string name="label_version">版本</string>
+    <string name="label_android">系统</string>
+    <string name="label_app_version">应用版本</string>
+    <string name="label_mock_appop">模拟位置授权（系统记录）</string>
+    <string name="label_providers">定位提供者</string>
+    <string name="label_location_enabled">系统定位开关</string>
+    <string name="label_gnss_hardware">卫星定位芯片</string>
+
+    <!-- Units and values -->
+    <string name="unit_meters">%1$s m</string>
+    <string name="unit_kmh">%1$s km/h</string>
+    <string name="value_hz">%1$s Hz</string>
+    <string name="value_ms">%1$d ms</string>
+    <string name="value_satellites">%1$d / %2$d 颗</string>
+    <string name="value_bearing">%1$s %2$d°</string>
+    <string name="value_seconds">%1$s 秒</string>
+    <string name="value_seconds_int">%1$d 秒</string>
+    <string name="source_gps">GPS 卫星</string>
+    <string name="source_network">网络定位</string>
+    <string name="source_fused">融合定位</string>
+    <string name="source_other">其它</string>
+
+    <!-- Settings -->
+    <string name="settings_title">设置</string>
+    <string name="settings_subtitle">两个角色共用的选项，改动会立即生效。</string>
+    <string name="settings_section_sender">发送端</string>
+    <string name="settings_section_receiver">接收端</string>
+    <string name="settings_section_network">网络</string>
+    <string name="settings_section_about">关于</string>
+    <string name="setting_interval">定位间隔</string>
+    <string name="setting_interval_summary">向系统请求定位的频率。更短更跟手，也更耗电；实际频率取决于手机的定位芯片。</string>
+    <string name="setting_include_network">同时发送网络定位</string>
+    <string name="setting_include_network_summary">室内或暂时搜不到卫星时，平板也能得到一个大致位置。</string>
+    <string name="setting_forward_nmea_sender">发送 NMEA 语句</string>
+    <string name="setting_forward_nmea_sender_summary">把手机输出的原始 NMEA 语句一并发给平板，用于诊断或转发给其它软件。</string>
+    <string name="setting_bluetooth_channel">开启蓝牙通道</string>
+    <string name="setting_bluetooth_channel_summary">允许平板通过蓝牙连接（不走 Wi-Fi，适合平板另有网络时）。需要「附近设备」权限。</string>
+    <string name="setting_keep_awake">熄屏时保持运行</string>
+    <string name="setting_keep_awake_summary">阻止手机在熄屏后休眠，保证定位连续。更耗电。</string>
+    <string name="setting_autostart_sender">开机自动启动发送端</string>
+    <string name="setting_autostart_receiver">开机自动启动接收端</string>
+    <string name="setting_autostart_summary">上次退出时仍在运行，则开机后自动恢复。</string>
+    <string name="setting_smoothing">平滑增强</string>
+    <string name="setting_smoothing_summary">在两次定位之间按速度推算位置，把 1 Hz 提升到约 5 Hz。个别情况下转弯处会略有偏移。</string>
+    <string name="setting_stale">信号中断判定</string>
+    <string name="setting_stale_summary">超过这个时间没有收到定位，就提示信号中断。</string>
+    <string name="setting_nmea_output">NMEA 网络输出</string>
+    <string name="setting_nmea_output_summary">把手机发来的 NMEA 语句通过 UDP 广播出去，供其它软件读取。</string>
+    <string name="setting_nmea_target">NMEA 输出地址</string>
+    <string name="setting_nmea_target_hint">地址:端口，例如 255.255.255.255:10110</string>
+    <string name="setting_connect_mode">连接方式</string>
+    <string name="setting_connect_mode_summary">「自动」会依次尝试二维码/上次地址、网络网关和自动发现。</string>
+    <string name="setting_manual_target">手机地址</string>
+    <string name="setting_manual_target_hint">在手机「发送端」页面的「本机地址」里可以看到，例如 192.168.43.1:47890</string>
+    <string name="setting_bluetooth">通过蓝牙连接</string>
+    <string name="setting_bluetooth_hint">选择一台已配对的手机</string>
+    <string name="setting_port">端口</string>
+    <string name="setting_port_hint">两台设备必须使用同一个端口（1024–65535）。</string>
+    <string name="setting_port_hint_restart">发送端正在运行，新端口在下次启动后生效。记得两台设备改成一样。</string>
+    <string name="about_body">GNSS流转通过 Android 官方的「模拟位置」机制工作，不需要解锁 Bootloader，也不需要 root。注入的定位会带有系统的模拟位置标记，个别会检测模拟定位的应用（例如部分打车、打卡类应用）可能拒绝使用。</string>
+
+    <!-- Diagnostics -->
+    <string name="diag_title">诊断</string>
+    <string name="diag_subtitle">系统层面的回读、环境信息和事件日志。</string>
+    <string name="diag_readback">系统定位回读</string>
+    <string name="diag_readback_summary">这里读到的是系统定位服务发给普通应用的内容，也就是导航等应用看到的位置。需要定位权限。</string>
+    <string name="diag_readback_count">共收到 %1$d 条</string>
+    <string name="diag_readback_detail">精度 %1$s · %2$s 前</string>
+    <string name="diag_mock">模拟</string>
+    <string name="diag_real">真实</string>
+    <string name="diag_environment">环境信息</string>
+    <string name="diag_runtime">运行状态</string>
+    <string name="diag_sender">发送端</string>
+    <string name="diag_receiver">接收端</string>
+    <string name="diag_sender_summary">已连接 %1$d 台 · 定位 %2$s 前 · %3$s Hz</string>
+    <string name="diag_log">事件日志</string>
+    <string name="diag_log_empty">还没有记录。</string>
+    <string name="diag_share_subject">GNSS流转 诊断信息</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_service">运行状态</string>
+    <string name="notif_sender_title">GNSS流转 · 发送端</string>
+    <string name="notif_receiver_title">GNSS流转 · 接收端</string>
+    <string name="notif_sender_starting">正在启动…</string>
+    <string name="notif_sender_location_off">系统定位未开启</string>
+    <string name="notif_sender_waiting">等待平板连接</string>
+    <string name="notif_sender_no_fix">已连接 %1$d 台设备 · 正在搜索卫星</string>
+    <string name="notif_sender_streaming">正在向 %1$d 台设备发送定位 · 精度 %2$d m</string>
+    <string name="notif_receiver_starting">正在启动…</string>
+    <string name="notif_receiver_searching">正在寻找手机…</string>
+    <string name="notif_receiver_pairing">等待输入配对码</string>
+    <string name="notif_receiver_no_mock">已连接，但模拟位置未生效</string>
+    <string name="notif_receiver_stale">%1$s 的信号中断</string>
+    <string name="notif_receiver_active">正在使用 %1$s 的定位</string>
+
+    <!-- Log messages that are shown to the user -->
+    <string name="log_stopped_by_user">用户停止</string>
+</resources>

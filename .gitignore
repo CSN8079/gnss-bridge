@@ -33,3 +33,6 @@ Thumbs.db
 secrets/
 *.pem
 *.key
+
+# Collected APKs (gradlew collectApk)
+dist/

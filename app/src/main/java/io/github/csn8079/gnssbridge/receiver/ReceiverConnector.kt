@@ -1,0 +1,265 @@
+package io.github.csn8079.gnssbridge.receiver
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import io.github.csn8079.gnssbridge.data.ConnectMode
+import io.github.csn8079.gnssbridge.data.HostPort
+import io.github.csn8079.gnssbridge.data.Prefs
+import io.github.csn8079.gnssbridge.net.BtClient
+import io.github.csn8079.gnssbridge.net.BtProfile
+import io.github.csn8079.gnssbridge.net.NetUtil
+import io.github.csn8079.gnssbridge.platform.DiagLog
+import io.github.csn8079.gnssbridge.platform.Perms
+import io.github.csn8079.gnssbridge.proto.Discovery
+import io.github.csn8079.gnssbridge.session.Link
+import io.github.csn8079.gnssbridge.session.ReceiverSession
+import io.github.csn8079.gnssbridge.session.TcpLink
+import io.github.csn8079.gnssbridge.session.TokenStore
+import io.github.csn8079.gnssbridge.session.WireSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+
+/**
+ * Finds the phone and opens a connection to it.
+ *
+ * Candidates, best first:
+ * 1. an address the user provided (typed in or scanned from the phone's QR code);
+ * 2. the address that worked last time;
+ * 3. the default gateway of every Wi-Fi/Ethernet/Bluetooth-PAN network, which is the phone
+ *    itself when the tablet sits on its hotspot or uses Bluetooth tethering;
+ * 4. senders that answer a UDP discovery broadcast (shared Wi-Fi);
+ * 5. the bonded Bluetooth device.
+ *
+ * Sockets are pinned to the network a candidate was learned from, so that a tablet with its
+ * own mobile data still reaches the phone's hotspot even when that network is not the default.
+ */
+class ReceiverConnector(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val deviceId: String,
+    private val deviceName: String,
+    private val tokens: TokenStore.ReceiverSide,
+    private val requestPin: suspend (attempt: Int) -> String?,
+    private val listener: ReceiverSession.Listener,
+) {
+    /** A session whose transport is connected but whose handshake has not run yet. */
+    class Candidate(val key: String, val description: String, val session: ReceiverSession)
+
+    class Request(
+        val prefs: Prefs,
+        /** Address scanned from the phone's QR code, tried before anything else. */
+        val preferredTarget: HostPort?,
+        /** Address that accepted a connection previously. */
+        val lastTarget: HostPort?,
+        /** Sender whose pairing token should be offered, when known. */
+        val expectedSenderId: String?,
+        /** Targets whose handshake just failed during this connection cycle. */
+        val rejected: Set<String>,
+        /** Receives short progress messages for the status line. */
+        val report: (String) -> Unit,
+    )
+
+    private data class Target(val host: String, val port: Int, val network: Network?, val description: String, val trusted: Boolean) {
+        val key: String get() = "$host:$port"
+    }
+
+    private val connectivityManager: ConnectivityManager? = context.getSystemService(ConnectivityManager::class.java)
+
+    /** Blocking; returns null when no candidate answered. */
+    suspend fun connect(request: Request): Candidate? = withContext(Dispatchers.IO) {
+        val prefs = request.prefs
+        val port = prefs.tcpPort
+        val connectivity = connectivityManager ?: return@withContext null
+        val networks = NetUtil.localNetworks(connectivity)
+        val targets = ArrayList<Target>()
+
+        fun add(host: String, targetPort: Int, network: Network?, description: String, trusted: Boolean) {
+            val key = "$host:$targetPort"
+            if (key in request.rejected || targets.any { it.key == key }) return
+            targets += Target(host, targetPort, network, description, trusted)
+        }
+
+        when (prefs.connectMode) {
+            ConnectMode.MANUAL -> HostPort.parse(prefs.manualTarget, port)
+                ?.let { add(it.host, it.port, null, "manual ${it}", trusted = true) }
+
+            ConnectMode.AUTO -> {
+                request.preferredTarget?.let { add(it.host, it.port, null, "QR ${it}", trusted = true) }
+                request.lastTarget?.let { add(it.host, it.port, null, "last ${it}", trusted = true) }
+                for (network in networks) {
+                    for (gateway in NetUtil.gateways(connectivity, network)) {
+                        add(gateway.hostAddress ?: continue, port, network, "gateway ${gateway.hostAddress}", trusted = false)
+                    }
+                }
+            }
+
+            ConnectMode.BLUETOOTH -> Unit
+        }
+
+        for (target in targets) {
+            request.report(target.description)
+            openTcp(target)?.let { link -> return@withContext candidate(link, target, request) }
+        }
+
+        if (prefs.connectMode == ConnectMode.AUTO && networks.isNotEmpty()) {
+            for ((address, name, network) in discover(port, networks, request.rejected)) {
+                request.report("discovered $name at $address")
+                val target = Target(address, port, network, "discovered $name at $address", trusted = false)
+                openTcp(target)?.let { link -> return@withContext candidate(link, target, request) }
+            }
+        }
+
+        if (prefs.connectMode != ConnectMode.MANUAL && prefs.bluetoothAddress.isNotBlank() && Perms.hasBluetooth(context)) {
+            request.report("bluetooth")
+            try {
+                val adapter = BtProfile.adapter(context) ?: return@withContext null
+                val link = BtClient.connect(adapter, prefs.bluetoothAddress)
+                val target = Target(prefs.bluetoothAddress, port, null, link.description, trusted = true)
+                return@withContext candidate(link, target, request)
+            } catch (e: Exception) {
+                DiagLog.w(TAG, "Bluetooth connection to ${prefs.bluetoothAddress} failed: $e")
+            }
+        }
+
+        null
+    }
+
+    private fun candidate(link: Link, target: Target, request: Request): Candidate {
+        // Trusted addresses get the normal grace period; guessed ones should fail fast so that
+        // the next candidate gets its turn.
+        val timeout = if (target.trusted) WireSession.IDLE_TIMEOUT_MS else CANDIDATE_TIMEOUT_MS
+        val session = ReceiverSession(
+            scope, link, deviceId, deviceName, tokens, request.expectedSenderId, requestPin, listener,
+            { message -> DiagLog.i("session", message) }, timeout,
+        )
+        return Candidate(target.key, target.description, session)
+    }
+
+    /** Tries the pinned network first, then every local network, then the default route. */
+    private fun openTcp(target: Target): Link? {
+        val routes: List<Network?> = if (target.network != null) {
+            listOf(target.network)
+        } else {
+            val local = connectivityManager?.let { NetUtil.localNetworks(it) } ?: emptyList()
+            local + listOf(null)
+        }
+        for (network in routes) {
+            val socket = try {
+                network?.socketFactory?.createSocket() ?: Socket()
+            } catch (_: IOException) {
+                continue
+            }
+            try {
+                socket.tcpNoDelay = true
+                socket.keepAlive = true
+                socket.connect(InetSocketAddress(target.host, target.port), CONNECT_TIMEOUT_MS)
+                // Backstop only; the session watchdog is the real timeout.
+                socket.soTimeout = SOCKET_TIMEOUT_MS
+                DiagLog.i(TAG, "connected to ${target.key}")
+                return TcpLink(socket, "TCP ${target.key}")
+            } catch (e: IOException) {
+                runCatching { socket.close() }
+            }
+        }
+        return null
+    }
+
+    /** Broadcasts a discovery request on every local network and waits briefly for answers. */
+    private fun discover(port: Int, networks: List<Network>, rejected: Set<String>): List<Triple<String, String?, Network?>> {
+        val sockets = openDiscoverySockets(networks)
+        if (sockets.isEmpty()) return emptyList()
+        try {
+            val request = Discovery.encodeRequest(deviceId)
+            val destinations = broadcastDestinations()
+            for ((socket, _) in sockets) {
+                for (destination in destinations) {
+                    try {
+                        socket.send(DatagramPacket(request, request.size, destination, port))
+                    } catch (e: IOException) {
+                        DiagLog.w(TAG, "discovery send via $destination failed: $e")
+                    }
+                }
+            }
+
+            val found = LinkedHashMap<String, Triple<String, String?, Network?>>()
+            val buffer = ByteArray(512)
+            val deadline = System.nanoTime() + DISCOVERY_TIMEOUT_MS * 1_000_000L
+            while (System.nanoTime() < deadline && found.size < MAX_DISCOVERED) {
+                var heardSomething = false
+                for ((socket, network) in sockets) {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    try {
+                        socket.receive(packet)
+                    } catch (_: SocketTimeoutException) {
+                        continue
+                    } catch (_: IOException) {
+                        continue
+                    }
+                    heardSomething = true
+                    val announce = Discovery.decodeAnnounce(packet.data, packet.length) ?: continue
+                    val address = packet.address?.hostAddress ?: continue
+                    val key = "$address:${announce.tcpPort}"
+                    if (key in rejected || key in found) continue
+                    found[key] = Triple(address, announce.senderName, network)
+                }
+                // Stop as soon as the wire is quiet instead of always waiting the full timeout.
+                if (found.isNotEmpty() && !heardSomething) break
+            }
+            return found.values.toList()
+        } finally {
+            sockets.forEach { runCatching { it.first.close() } }
+        }
+    }
+
+    private fun openDiscoverySockets(networks: List<Network>): List<Pair<DatagramSocket, Network?>> {
+        val sockets = ArrayList<Pair<DatagramSocket, Network?>>()
+        for (network in networks) {
+            try {
+                val socket = DatagramSocket(null)
+                socket.broadcast = true
+                socket.soTimeout = POLL_MS
+                socket.bind(InetSocketAddress(0))
+                network.bindSocket(socket)
+                sockets += socket to network
+            } catch (e: IOException) {
+                DiagLog.w(TAG, "cannot bind a discovery socket to network $network: $e")
+            }
+        }
+        if (sockets.isEmpty()) {
+            try {
+                sockets += DatagramSocket().also {
+                    it.broadcast = true
+                    it.soTimeout = POLL_MS
+                } to null
+            } catch (_: IOException) {
+            }
+        }
+        return sockets
+    }
+
+    private fun broadcastDestinations(): List<InetAddress> {
+        val all = ArrayList<InetAddress>()
+        runCatching { all += InetAddress.getByName("255.255.255.255") }
+        all += NetUtil.broadcastAddresses()
+        return all.distinct()
+    }
+
+    private companion object {
+        const val TAG = "connector"
+        const val CONNECT_TIMEOUT_MS = 1_200
+        const val SOCKET_TIMEOUT_MS = 30_000
+        const val CANDIDATE_TIMEOUT_MS = 5_000L
+        const val DISCOVERY_TIMEOUT_MS = 1_200L
+        const val POLL_MS = 150
+        const val MAX_DISCOVERED = 8
+    }
+}

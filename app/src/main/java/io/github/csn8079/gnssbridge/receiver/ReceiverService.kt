@@ -1,0 +1,582 @@
+package io.github.csn8079.gnssbridge.receiver
+
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.location.LocationManager
+import android.net.wifi.WifiManager
+import android.os.Handler
+import android.os.Looper
+import android.os.IBinder
+import android.os.SystemClock
+import androidx.core.app.ServiceCompat
+import io.github.csn8079.gnssbridge.R
+import io.github.csn8079.gnssbridge.data.AppSettings
+import io.github.csn8079.gnssbridge.data.FixView
+import io.github.csn8079.gnssbridge.data.HostPort
+import io.github.csn8079.gnssbridge.data.PairingUri
+import io.github.csn8079.gnssbridge.data.Prefs
+import io.github.csn8079.gnssbridge.data.PrefsPairingStore
+import io.github.csn8079.gnssbridge.data.RateMeter
+import io.github.csn8079.gnssbridge.platform.Actions
+import io.github.csn8079.gnssbridge.platform.DiagLog
+import io.github.csn8079.gnssbridge.platform.DeviceInfo
+import io.github.csn8079.gnssbridge.platform.Notifications
+import io.github.csn8079.gnssbridge.platform.Perms
+import io.github.csn8079.gnssbridge.proto.Fix
+import io.github.csn8079.gnssbridge.proto.Sats
+import io.github.csn8079.gnssbridge.proto.Source
+import io.github.csn8079.gnssbridge.proto.Status
+import io.github.csn8079.gnssbridge.session.ReceiverSession
+import io.github.csn8079.gnssbridge.session.WireSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+
+/**
+ * Foreground service for the tablet role: finds the phone, runs the session and publishes
+ * every received fix through [MockInjector] so that all other apps see the phone's position.
+ *
+ * It keeps retrying with backoff while enabled, so the stream resumes by itself after the
+ * phone leaves and re-enters range or after either device reboots.
+ */
+class ReceiverService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val rate = RateMeter(RATE_WINDOW_MS)
+    private val smoother = FixSmoother(MAX_EXTRAPOLATE_MS)
+
+    private lateinit var store: PrefsPairingStore
+    private lateinit var injector: MockInjector
+    private lateinit var deviceId: String
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var loop: Job? = null
+    private var ticker: Job? = null
+    private var smoothing: Job? = null
+    private var nmeaSocket: DatagramSocket? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var lastNotification: String? = null
+    private var startedAtMs = 0L
+    private var reconnects = 0L
+    private var lastRegisterAttemptMs = 0L
+    private val nmeaTail = ArrayDeque<String>()
+
+    @Volatile
+    private var current: ReceiverSession? = null
+
+    @Volatile
+    private var currentKey: String = ""
+
+    @Volatile
+    private var lastClosedSession: ReceiverSession? = null
+
+    @Volatile
+    private var lastCloseReason: String? = null
+
+    @Volatile
+    private var pinRequest: CompletableDeferred<String?>? = null
+
+    /** Set when the user dismissed the pairing prompt; stops the receiver instead of re-prompting. */
+    @Volatile
+    private var pinDismissed: Boolean = false
+
+    /** Pairing code scanned from the phone's QR code, used once. */
+    @Volatile
+    private var presuppliedPin: String? = null
+
+    @Volatile
+    private var presuppliedSender: String? = null
+
+    @Volatile
+    private var lastGpsFix: Fix? = null
+
+    @Volatile
+    private var lastNetworkFix: Fix? = null
+
+    @Volatile
+    private var lastGpsAtMs: Long = 0
+
+    @Volatile
+    private var lastNetworkAtMs: Long = 0
+
+    private val locationManager: LocationManager by lazy { getSystemService(LocationManager::class.java) }
+
+    private val sessionListener = object : ReceiverSession.Listener {
+        override fun onEstablished(session: ReceiverSession) {
+            // Candidates are given a short leash until they prove to be our sender.
+            session.idleTimeoutMs = WireSession.IDLE_TIMEOUT_MS
+            store.lastTarget = currentKey
+            store.lastSenderId = session.senderId
+            smoother.reset()
+            lastGpsFix = null
+            lastNetworkFix = null
+            DiagLog.i(TAG, "connected to ${session.senderName} via ${session.linkDescription}")
+            ReceiverRuntime.update {
+                it.copy(
+                    phase = ReceiverPhase.CONNECTED,
+                    senderName = session.senderName,
+                    senderId = session.senderId,
+                    transport = session.linkDescription.substringBefore(' '),
+                    link = session.linkDescription,
+                    target = currentKey,
+                    connectedAtMs = SystemClock.elapsedRealtime(),
+                    error = null,
+                    progress = null,
+                    pinError = false,
+                    pinAttempt = 0,
+                    pairedSenders = store.senders(),
+                )
+            }
+            ensureMockProviders()
+        }
+
+        override fun onFix(fix: Fix) = handleFix(fix)
+
+        override fun onStatus(status: Status) {
+            ReceiverRuntime.update {
+                it.copy(
+                    satellitesVisible = status.satellitesVisible,
+                    satellitesUsed = status.satellitesUsed,
+                    senderBatteryPct = status.batteryPct,
+                    senderCharging = status.charging,
+                    senderLocationEnabled = status.locationEnabled,
+                )
+            }
+        }
+
+        override fun onNmea(sentence: String) {
+            synchronized(nmeaTail) {
+                nmeaTail.addLast(sentence)
+                while (nmeaTail.size > NMEA_TAIL) nmeaTail.removeFirst()
+            }
+            ReceiverRuntime.update { it.copy(nmeaTail = synchronized(nmeaTail) { nmeaTail.toList() }) }
+            forwardNmea(sentence)
+        }
+
+        override fun onSats(sats: Sats) {
+            ReceiverRuntime.update { it.copy(sats = sats.satellites) }
+        }
+
+        override fun onClosed(session: ReceiverSession, reason: String?) {
+            lastClosedSession = session
+            lastCloseReason = reason
+            if (session.established) {
+                val why = session.peerByeReason?.takeIf { it.isNotBlank() } ?: reason ?: "link closed"
+                DiagLog.i(TAG, "disconnected from ${session.senderName} ($why)")
+            } else {
+                DiagLog.w(TAG, "session with $currentKey did not establish: ${reason ?: "closed"}")
+            }
+            ReceiverRuntime.update {
+                if (it.phase == ReceiverPhase.CONNECTED || it.phase == ReceiverPhase.NEED_PIN || it.phase == ReceiverPhase.PAIRING) {
+                    it.copy(phase = ReceiverPhase.CONNECTING)
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        AppSettings.init(this)
+        store = PrefsPairingStore(this)
+        injector = MockInjector(this)
+        deviceId = DeviceInfo.receiverInstallId(this)
+        ReceiverRuntime.attach(this)
+        DiagLog.i(TAG, "service created")
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            Actions.STOP -> {
+                stopWork(getString(R.string.log_stopped_by_user))
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            Actions.REFRESH -> if (loop != null) applySettings()
+
+            // START, or a sticky restart after process death (null intent).
+            else -> {
+                ReceiverRuntime.pendingPin?.let { payload ->
+                    presuppliedPin = payload.pin
+                    presuppliedSender = payload.senderId
+                    ReceiverRuntime.pendingPin = null
+                }
+                if (!goForeground()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (loop == null) startWork()
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopWork("service destroyed")
+        ReceiverRuntime.detach(this)
+        scope.cancel()
+        DiagLog.i(TAG, "service destroyed")
+        super.onDestroy()
+    }
+
+    /** Returns false when the system refuses a foreground service right now (e.g. right after boot). */
+    private fun goForeground(): Boolean {
+        val notification = Notifications.receiver(this, getString(R.string.notif_receiver_starting))
+        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        // The receiver does not read location itself; the "location" type is only claimed when
+        // the permission happens to be granted, because Android 14 refuses it otherwise.
+        if (Perms.hasFineLocation(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        try {
+            startForeground(Notifications.ID_RECEIVER, notification, type)
+            return true
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "startForeground with type $type refused: $e")
+        }
+        return try {
+            startForeground(Notifications.ID_RECEIVER, notification)
+            true
+        } catch (e: Exception) {
+            DiagLog.e(TAG, "cannot become a foreground service", e)
+            false
+        }
+    }
+
+    private fun startWork() {
+        AppSettings.update { it.copy(receiverEnabled = true) }
+        startedAtMs = SystemClock.elapsedRealtime()
+        reconnects = 0
+        rate.reset()
+        pinDismissed = false
+        acquireMulticastLock()
+        ReceiverRuntime.update {
+            it.copy(
+                running = true,
+                startedAtMs = startedAtMs,
+                reconnects = 0,
+                error = null,
+                selectedMockApp = Perms.isSelectedMockLocationApp(this),
+                systemLocationEnabled = systemLocationEnabled(),
+                pairedSenders = store.senders(),
+            )
+        }
+        ensureMockProviders()
+        loop = scope.launch { connectionLoop() }
+        ticker = scope.launch { tickerLoop() }
+        smoothing = smoothingTicker()
+        DiagLog.i(TAG, "receiver started")
+    }
+
+    private suspend fun connectionLoop() {
+        var backoffMs = INITIAL_BACKOFF_MS
+        val rejected = LinkedHashSet<String>()
+        while (scope.isActive) {
+            val prefs = AppSettings.state.value
+            ReceiverRuntime.update { it.copy(phase = ReceiverPhase.CONNECTING, error = null, progress = null) }
+            updateNotification()
+            val request = ReceiverConnector.Request(
+                prefs = prefs,
+                preferredTarget = HostPort.parse(prefs.manualTarget, prefs.tcpPort),
+                lastTarget = HostPort.parse(store.lastTarget, prefs.tcpPort),
+                expectedSenderId = presuppliedSender ?: store.lastSenderId.takeIf { it.isNotBlank() },
+                rejected = rejected,
+                report = { line -> ReceiverRuntime.update { it.copy(progress = line) } },
+            )
+            val candidate = try {
+                ReceiverConnector(this, scope, deviceId, DeviceInfo.name(this), store, ::requestPin, sessionListener)
+                    .connect(request)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DiagLog.e(TAG, "connection attempt failed", e)
+                null
+            }
+
+            if (candidate == null) {
+                if (rejected.isNotEmpty()) {
+                    // Every reachable candidate refused the handshake; start the cycle afresh.
+                    rejected.clear()
+                    delay(SHORT_RETRY_MS)
+                } else {
+                    DiagLog.i(TAG, "no sender found, retrying in ${backoffMs / 1000} s")
+                    ReceiverRuntime.update { it.copy(error = getString(R.string.receiver_error_not_found)) }
+                    delay(backoffMs)
+                    backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+                }
+                continue
+            }
+
+            val session = candidate.session
+            current = session
+            currentKey = candidate.key
+            presuppliedSender = null
+            try {
+                session.run()
+            } finally {
+                current = null
+            }
+
+            if (session.established) {
+                backoffMs = INITIAL_BACKOFF_MS
+                rejected.clear()
+                if (session.paired) store.touchPeer(onSenderSide = false, peerId = session.senderId)
+                ReceiverRuntime.update { it.copy(reconnects = it.reconnects + 1, pairedSenders = store.senders()) }
+            } else if (pinDismissed) {
+                DiagLog.i(TAG, "pairing prompt dismissed by the user")
+                stopWork("pairing cancelled")
+                mainHandler.post { stopSelf() }
+                return
+            } else {
+                rejected += candidate.key
+            }
+        }
+    }
+
+    private fun handleFix(fix: Fix) {
+        val now = SystemClock.elapsedRealtime()
+        when (fix.source) {
+            Source.GPS -> {
+                lastGpsFix = fix
+                lastGpsAtMs = now
+                smoother.onFix(fix, now)
+            }
+
+            Source.NETWORK -> {
+                lastNetworkFix = fix
+                lastNetworkAtMs = now
+            }
+        }
+        val latency = current?.rttMs?.takeIf { it >= 0 } ?: 0L
+        var injected = injector.inject(fix, latency)
+        if (!injected && now - lastRegisterAttemptMs > RETRY_REGISTER_MS) {
+            ensureMockProviders()
+            injected = injector.inject(fix, latency)
+        }
+        val injectedNow = injected
+        // A network fix only becomes the "current" position when GPS has been silent for a while.
+        val gps = lastGpsFix
+        val shown: Fix = if (fix.source != Source.NETWORK || gps == null || now - lastGpsAtMs > NETWORK_FALLBACK_MS) fix else gps
+        ReceiverRuntime.update {
+            it.copy(
+                lastFix = FixView.from(shown),
+                lastFixAtMs = now,
+                stale = false,
+                injectedFixes = it.injectedFixes + if (injectedNow) 1 else 0,
+                skippedFixes = it.skippedFixes + if (injectedNow) 0 else 1,
+                fixRateHz = rate.tick(now),
+            )
+        }
+    }
+
+    private suspend fun tickerLoop() {
+        while (scope.isActive) {
+            delay(TICK_MS)
+            val now = SystemClock.elapsedRealtime()
+            val prefs = AppSettings.state.value
+            val before = ReceiverRuntime.state.value
+            val stale = before.phase == ReceiverPhase.CONNECTED && before.lastFixAtMs != 0L && now - before.lastFixAtMs > prefs.staleAfterMs
+            ReceiverRuntime.update {
+                it.copy(
+                    stale = stale,
+                    systemLocationEnabled = systemLocationEnabled(),
+                    selectedMockApp = Perms.isSelectedMockLocationApp(this),
+                    rttMs = current?.rttMs ?: -1,
+                    fixRateHz = rate.rate(now),
+                )
+            }
+            if (!injector.isReady && now - lastRegisterAttemptMs > RETRY_REGISTER_MS) ensureMockProviders()
+            updateNotification()
+        }
+    }
+
+    private fun smoothingTicker(): Job = scope.launch {
+        while (scope.isActive) {
+            delay(SMOOTH_TICK_MS)
+            if (!AppSettings.state.value.smoothing) continue
+            val estimate = smoother.predict(SystemClock.elapsedRealtime()) ?: continue
+            injector.inject(estimate, 0L)
+        }
+    }
+
+    private fun ensureMockProviders() {
+        lastRegisterAttemptMs = SystemClock.elapsedRealtime()
+        val ok = injector.ensureProviders()
+        if (ok) DiagLog.i(TAG, "mock providers active: ${injector.providers().filter { it.registered }.joinToString { it.name }}")
+        else DiagLog.w(TAG, "mock providers unavailable: ${injector.lastError}")
+        publishMockStatus()
+    }
+
+    private fun publishMockStatus() {
+        ReceiverRuntime.update {
+            it.copy(mockProviders = injector.providers(), mockError = injector.lastError, mockReady = injector.isReady)
+        }
+    }
+
+    /** Re-reads the preferences; called when the user edits settings or returns to the app. */
+    private fun applySettings() {
+        ensureMockProviders()
+        ReceiverRuntime.update { it.copy(pairedSenders = store.senders()) }
+    }
+
+    /** Suspends until the user answers the pairing prompt; null means "give up". */
+    private suspend fun requestPin(attempt: Int): String? {
+        presuppliedPin?.let { pin ->
+            if (attempt == 0) {
+                presuppliedPin = null
+                DiagLog.i(TAG, "using the pairing code from the scanned QR code")
+                return pin
+            }
+        }
+        pinRequest?.complete(null) // a previous prompt, if any, is superseded
+        val request = CompletableDeferred<String?>()
+        pinRequest = request
+        DiagLog.i(TAG, "sender asks for the pairing code (attempt ${attempt + 1})")
+        ReceiverRuntime.update { it.copy(phase = ReceiverPhase.NEED_PIN, pinAttempt = attempt, pinError = attempt > 0) }
+        updateNotification()
+        val answer = try {
+            withTimeoutOrNull(PIN_TIMEOUT_MS) { request.await() }
+        } finally {
+            if (pinRequest === request) pinRequest = null
+            ReceiverRuntime.update { if (it.phase == ReceiverPhase.NEED_PIN) it.copy(phase = ReceiverPhase.PAIRING) else it }
+        }
+        if (answer == null) pinDismissed = true
+        return answer
+    }
+
+    fun submitPin(pin: String?) {
+        pinRequest?.complete(pin?.takeIf { PairingUri.isPin(it) })
+    }
+
+    /** Hands over a pairing code scanned from the phone so that the next prompt answers itself. */
+    fun presupplyPin(senderId: String, pin: String) {
+        presuppliedPin = pin
+        presuppliedSender = senderId
+    }
+
+    /** Removes a phone's token so that it has to show the pairing code again. */
+    fun forgetSender(senderId: String) {
+        store.removeSender(senderId)
+        if (store.lastSenderId == senderId) store.lastSenderId = ""
+        ReceiverRuntime.update { it.copy(pairedSenders = store.senders()) }
+    }
+
+    private fun forwardNmea(sentence: String) {
+        val target = HostPort.parse(AppSettings.state.value.nmeaTarget, DEFAULT_NMEA_PORT) ?: return
+        if (!AppSettings.state.value.forwardNmea) return
+        try {
+            val socket = nmeaSocket ?: DatagramSocket().also {
+                it.broadcast = true
+                nmeaSocket = it
+            }
+            val bytes = (sentence.trimEnd() + "\r\n").toByteArray(Charsets.US_ASCII)
+            socket.send(DatagramPacket(bytes, bytes.size, InetAddress.getByName(target.host), target.port))
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "NMEA forwarding failed: $e")
+        }
+    }
+
+    private fun systemLocationEnabled(): Boolean = try {
+        locationManager.isLocationEnabled
+    } catch (_: Exception) {
+        true
+    }
+
+    private fun stopWork(reason: String) {
+        val running = loop ?: return
+        running.cancel()
+        loop = null
+        ticker?.cancel()
+        ticker = null
+        smoothing?.cancel()
+        smoothing = null
+        current?.let { session ->
+            session.signOff(reason)
+            session.close()
+        }
+        current = null
+        releaseMulticastLock()
+        nmeaSocket?.let { runCatching { it.close() } }
+        nmeaSocket = null
+        injector.release()
+        AppSettings.update { it.copy(receiverEnabled = false) }
+        ReceiverRuntime.update {
+            ReceiverState(
+                selectedMockApp = Perms.isSelectedMockLocationApp(this),
+                systemLocationEnabled = systemLocationEnabled(),
+                pairedSenders = store.senders(),
+            )
+        }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        lastNotification = null
+        DiagLog.i(TAG, "receiver stopped ($reason)")
+    }
+
+    private fun updateNotification() {
+        val state = ReceiverRuntime.state.value
+        val text = when (state.phase) {
+            ReceiverPhase.IDLE -> getString(R.string.notif_receiver_starting)
+            ReceiverPhase.CONNECTING -> getString(R.string.notif_receiver_searching)
+            ReceiverPhase.NEED_PIN, ReceiverPhase.PAIRING -> getString(R.string.notif_receiver_pairing)
+            ReceiverPhase.CONNECTED -> if (!state.mockReady) {
+                getString(R.string.notif_receiver_no_mock)
+            } else if (state.stale) {
+                getString(R.string.notif_receiver_stale, state.senderName)
+            } else {
+                getString(R.string.notif_receiver_active, state.senderName)
+            }
+        }
+        if (text == lastNotification) return
+        lastNotification = text
+        getSystemService(android.app.NotificationManager::class.java)
+            ?.notify(Notifications.ID_RECEIVER, Notifications.receiver(this, text))
+    }
+
+    private fun acquireMulticastLock() {
+        if (multicastLock?.isHeld == true) return
+        multicastLock = try {
+            getSystemService(WifiManager::class.java)
+                ?.createMulticastLock("GnssBridge:receiver")
+                ?.also {
+                    it.setReferenceCounted(false)
+                    it.acquire()
+                }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        multicastLock?.let { if (it.isHeld) it.release() }
+        multicastLock = null
+    }
+
+    private companion object {
+        const val TAG = "receiver"
+        const val TICK_MS = 1_000L
+        const val SMOOTH_TICK_MS = 200L
+        const val MAX_EXTRAPOLATE_MS = 700L
+        const val RATE_WINDOW_MS = 5_000L
+        const val INITIAL_BACKOFF_MS = 1_000L
+        const val MAX_BACKOFF_MS = 15_000L
+        const val SHORT_RETRY_MS = 500L
+        const val RETRY_REGISTER_MS = 5_000L
+        const val PIN_TIMEOUT_MS = 10 * 60_000L
+        const val NETWORK_FALLBACK_MS = 4_000L
+        const val NMEA_TAIL = 12
+        const val DEFAULT_NMEA_PORT = 10110
+    }
+}

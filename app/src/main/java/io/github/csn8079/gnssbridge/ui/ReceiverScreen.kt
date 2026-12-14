@@ -1,0 +1,380 @@
+package io.github.csn8079.gnssbridge.ui
+
+import android.Manifest
+import android.bluetooth.BluetoothDevice
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.zxing.BarcodeFormat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import io.github.csn8079.gnssbridge.R
+import io.github.csn8079.gnssbridge.data.AppSettings
+import io.github.csn8079.gnssbridge.data.ConnectMode
+import io.github.csn8079.gnssbridge.data.PairingUri
+import io.github.csn8079.gnssbridge.data.Prefs
+import io.github.csn8079.gnssbridge.net.BtProfile
+import io.github.csn8079.gnssbridge.platform.DeviceInfo
+import io.github.csn8079.gnssbridge.receiver.ReceiverPhase
+import io.github.csn8079.gnssbridge.receiver.ReceiverRuntime
+import io.github.csn8079.gnssbridge.receiver.ReceiverState
+import io.github.csn8079.gnssbridge.session.TokenStore
+
+/** Tablet role: find the phone and publish its position to every app on this device. */
+@Composable
+fun ReceiverScreen() {
+    val context = LocalContext.current
+    val state by ReceiverRuntime.state.collectAsStateWithLifecycle()
+    val prefs by AppSettings.state.collectAsStateWithLifecycle()
+    val now = rememberClock()
+    val permissions = rememberPermissionSnapshot()
+    var scanError by remember { mutableStateOf(false) }
+
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val raw = result.contents
+        val payload = raw?.let(PairingUri::decode)
+        if (payload != null) {
+            scanError = false
+            ReceiverRuntime.pairWith(context, payload)
+        } else {
+            // A null payload is a cancelled scan; anything else is a code we do not understand.
+            scanError = raw != null
+        }
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchQrScan(context, scanLauncher::launch)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { ScreenHeader(stringResource(R.string.receiver_title), stringResource(R.string.receiver_subtitle)) }
+        item { ReceiverControlCard(state) }
+        item { MockStatusCard(state) }
+        item {
+            ReceiverConnectionCard(
+                state = state,
+                prefs = prefs,
+                now = now,
+                scanError = scanError,
+                cameraGranted = permissions.camera,
+                bluetoothGranted = permissions.bluetooth,
+                onScan = {
+                    if (permissions.camera) launchQrScan(context, scanLauncher::launch) else cameraLauncher.launch(Manifest.permission.CAMERA)
+                },
+            )
+        }
+        if (state.phase == ReceiverPhase.CONNECTED) {
+            item { ReceiverPositionCard(state, now) }
+        }
+        item { ReceiverPairedCard(state) }
+    }
+}
+
+private fun launchQrScan(context: android.content.Context, launch: (ScanOptions) -> Unit) {
+    launch(
+        ScanOptions()
+            .setDesiredBarcodeFormats(BarcodeFormat.QR_CODE.name)
+            .setPrompt(context.getString(R.string.scan_prompt))
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+            .setBarcodeImageEnabled(false),
+    )
+}
+
+@Composable
+private fun ReceiverControlCard(state: ReceiverState) {
+    val context = LocalContext.current
+    val verdict = receiverVerdict(state)
+    SectionCard(title = stringResource(R.string.section_control)) {
+        RoleControl(
+            title = DeviceInfo.name(context),
+            phaseText = verdict.first,
+            ok = verdict.second,
+            running = state.running,
+            onStart = { ReceiverRuntime.start(context) },
+            onStop = { ReceiverRuntime.stop(context) },
+        )
+        if (state.running && state.phase == ReceiverPhase.CONNECTING && state.progress != null) {
+            HintLine(stringResource(R.string.receiver_trying, state.progress))
+        }
+    }
+}
+
+@Composable
+private fun MockStatusCard(state: ReceiverState) {
+    val context = LocalContext.current
+    val ready = state.mockReady
+    SectionCard(
+        title = stringResource(R.string.section_mock),
+        trailing = {
+            if (!ready) TextButton(onClick = { ReceiverRuntime.refresh(context) }) { Text(stringResource(R.string.action_recheck)) }
+        },
+    ) {
+        if (ready) {
+            val names = state.mockProviders.filter { it.registered }.joinToString(", ") { it.name }
+            StatusLine(true, stringResource(R.string.mock_ready, names))
+        } else {
+            StatusLine(false, stringResource(R.string.mock_not_ready))
+            HintLine(stringResource(R.string.mock_step_developer_options), stringResource(R.string.action_open)) {
+                SystemScreens.openDeveloperOptions(context)
+            }
+            HintLine(stringResource(R.string.mock_step_select))
+            Text(stringResource(R.string.mock_step_adb), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CopyableRow("adb shell appops set ${context.packageName} android:mock_location allow")
+            state.mockError?.let { ErrorLine(it) }
+        }
+        if (!state.systemLocationEnabled) {
+            HintLine(stringResource(R.string.receiver_hint_location_switch), stringResource(R.string.action_enable)) {
+                SystemScreens.openLocationSettings(context)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiverConnectionCard(
+    state: ReceiverState,
+    prefs: Prefs,
+    now: Long,
+    scanError: Boolean,
+    cameraGranted: Boolean,
+    bluetoothGranted: Boolean,
+    onScan: () -> Unit,
+) {
+    val context = LocalContext.current
+    var showPicker by rememberSaveable { mutableStateOf(false) }
+    // Declining either permission simply keeps the snapshot false; the user can try again.
+    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    if (showPicker) {
+        BluetoothPickerDialog(
+            onDismiss = { showPicker = false },
+            onPick = { address ->
+                showPicker = false
+                AppSettings.update { it.copy(bluetoothAddress = address) }
+                ReceiverRuntime.refresh(context)
+            },
+        )
+    }
+    SectionCard(title = stringResource(R.string.section_link)) {
+        when (state.phase) {
+            ReceiverPhase.IDLE -> HintLine(stringResource(R.string.receiver_hint_start))
+
+            ReceiverPhase.CONNECTING -> {
+                state.error?.let { HintLine(it) }
+                HintLine(stringResource(R.string.receiver_hint_hotspot))
+            }
+
+            ReceiverPhase.NEED_PIN, ReceiverPhase.PAIRING -> HintLine(stringResource(R.string.receiver_hint_pin))
+
+            ReceiverPhase.CONNECTED -> {
+                ValueRow(stringResource(R.string.label_phone), state.senderName, stringResource(R.string.label_transport), state.transport)
+                ValueRow(
+                    stringResource(R.string.label_rtt),
+                    if (state.rttMs >= 0) stringResource(R.string.value_ms, state.rttMs.toInt()) else "—",
+                    stringResource(R.string.label_rate),
+                    stringResource(R.string.value_hz, formatRate(state.fixRateHz)),
+                )
+                ValueRow(
+                    stringResource(R.string.label_injected),
+                    state.injectedFixes.toString(),
+                    stringResource(R.string.label_connected_for),
+                    formatDuration(state.connectedForMs(now)),
+                )
+                if (state.skippedFixes > 0 && !state.mockReady) {
+                    HintLine(stringResource(R.string.receiver_hint_not_injected, state.skippedFixes))
+                }
+            }
+        }
+
+        HorizontalDivider()
+
+        SettingChoice(
+            title = stringResource(R.string.setting_connect_mode),
+            summary = stringResource(R.string.setting_connect_mode_summary),
+            options = listOf(
+                ConnectMode.AUTO to stringResource(R.string.mode_auto),
+                ConnectMode.MANUAL to stringResource(R.string.mode_manual),
+                ConnectMode.BLUETOOTH to stringResource(R.string.mode_bluetooth),
+            ),
+            selected = prefs.connectMode,
+            onSelect = { mode -> AppSettings.update { it.copy(connectMode = mode) } },
+        )
+
+        if (prefs.connectMode != ConnectMode.BLUETOOTH) {
+            var address by rememberSaveable(prefs.manualTarget) { mutableStateOf(prefs.manualTarget) }
+            OutlinedTextField(
+                value = address,
+                onValueChange = { address = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(stringResource(R.string.setting_manual_target)) },
+                supportingText = { Text(stringResource(R.string.setting_manual_target_hint)) },
+                isError = address.isNotBlank() && !address.contains(":"),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (ReceiverRuntime.setManualTarget(address) != null) {
+                            ReceiverRuntime.refresh(context)
+                        }
+                    },
+                    enabled = address.isNotBlank(),
+                ) { Text(stringResource(R.string.action_save_address)) }
+                OutlinedButton(onClick = onScan) { Text(stringResource(R.string.action_scan)) }
+            }
+        }
+
+        if (prefs.connectMode != ConnectMode.MANUAL) {
+            HorizontalDivider()
+            SettingSwitch(
+                title = stringResource(R.string.setting_bluetooth),
+                summary = prefs.bluetoothAddress.ifBlank { stringResource(R.string.setting_bluetooth_hint) },
+                checked = prefs.bluetoothAddress.isNotBlank(),
+                onCheckedChange = { enabled -> if (!enabled) AppSettings.update { it.copy(bluetoothAddress = "") } },
+            )
+            OutlinedButton(
+                onClick = { if (bluetoothGranted) showPicker = true else bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                enabled = !bluetoothGranted || BtProfile.adapter(context)?.isEnabled == true,
+            ) { Text(stringResource(R.string.action_pick_bluetooth)) }
+            if (bluetoothGranted && BtProfile.adapter(context)?.isEnabled != true) {
+                HintLine(stringResource(R.string.bt_off_hint), stringResource(R.string.action_enable)) { SystemScreens.openBluetoothSettings(context) }
+            }
+        }
+
+        if (scanError) ErrorLine(stringResource(R.string.scan_invalid))
+    }
+}
+
+@Composable
+private fun ReceiverPositionCard(state: ReceiverState, now: Long) {
+    val fix = state.lastFix
+    SectionCard(
+        title = stringResource(R.string.section_position),
+        subtitle = stringResource(R.string.label_updated_with, formatAge(state.fixAgeMs(now))),
+    ) {
+        if (state.stale) {
+            ErrorLine(stringResource(R.string.receiver_stale, formatAge(state.fixAgeMs(now))))
+        }
+        if (fix == null) {
+            Text(stringResource(R.string.receiver_waiting_fix), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            ValueRow(stringResource(R.string.label_latitude), formatCoordinate(fix.latitude), stringResource(R.string.label_longitude), formatCoordinate(fix.longitude))
+            ValueRow(
+                stringResource(R.string.label_accuracy),
+                fix.accuracyM.takeIf { it > 0f }?.let { stringResource(R.string.unit_meters, formatMeters(it)) } ?: "—",
+                stringResource(R.string.label_speed),
+                stringResource(R.string.unit_kmh, formatKmh(fix.speedMps)),
+            )
+            ValueRow(
+                stringResource(R.string.label_source),
+                sourceLabel(fix.source),
+                stringResource(R.string.label_satellites),
+                stringResource(R.string.value_satellites, state.satellitesUsed, state.satellitesVisible),
+            )
+        }
+        ValueRow(
+            stringResource(R.string.label_phone_battery),
+            if (state.senderBatteryPct >= 0) "${state.senderBatteryPct}%" else "—",
+            stringResource(R.string.label_injected_total),
+            state.injectedFixes.toString(),
+        )
+    }
+}
+
+@Composable
+private fun ReceiverPairedCard(state: ReceiverState) {
+    SectionCard(title = stringResource(R.string.section_paired_phones)) {
+        if (state.pairedSenders.isEmpty()) {
+            Text(stringResource(R.string.receiver_no_paired), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        for (peer in state.pairedSenders) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    peer.name.ifBlank { stringResource(R.string.value_unknown_device) },
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { ReceiverRuntime.forgetSender(peer.id) }) { Text(stringResource(R.string.action_forget)) }
+            }
+        }
+    }
+}
+
+/** Lists devices already bonded in system settings; pairing itself happens there. */
+@Composable
+private fun BluetoothPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val context = LocalContext.current
+    val devices: List<BluetoothDevice> = remember {
+        try {
+            BtProfile.adapter(context)?.bondedDevices?.sortedBy { it.name ?: it.address } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.bt_pick_title)) },
+        text = {
+            if (devices.isEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.bt_pick_empty))
+                    TextButton(onClick = { SystemScreens.openBluetoothSettings(context) }) { Text(stringResource(R.string.bt_open_settings)) }
+                }
+            } else {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (device in devices) {
+                        TextButton(
+                            onClick = { onPick(device.address) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(device.name ?: device.address, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    device.address,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } },
+    )
+}
