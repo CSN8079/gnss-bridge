@@ -87,7 +87,9 @@
     <string name="sender_status_location_off">系统定位未开启</string>
     <string name="sender_status_searching">正在搜索卫星…</string>
     <string name="sender_status_waiting">等待平板连接…</string>
-    <string name="sender_status_streaming">正在向 %1$d 台设备发送定位</string>
+    <plurals name="sender_status_streaming">
+        <item quantity="other">正在向 %1$d 台设备发送定位</item>
+    </plurals>
     <string name="sender_waiting_gnss">还没有收到定位。请在户外或窗边等待，并确认系统定位已开启。</string>
     <string name="sender_hint_precise">已拿到定位权限，但只是「大致位置」。发送端需要「精确位置」才能读到卫星定位。</string>
     <string name="sender_hint_location_off">本机的「位置信息」开关没有打开，读不到定位。</string>
@@ -98,6 +100,7 @@
     <string name="sender_no_address">还没有网络地址。打开热点或连上 Wi-Fi 后会显示在这里。</string>
     <string name="sender_no_receivers">还没有设备连接。在平板上启动接收端即可。</string>
     <string name="sender_pin_hint">配对码只用于新设备首次连接；更换后已配对的设备不受影响。</string>
+    <string name="sender_pairing_paused">配对码输错次数过多，已暂停新设备配对，约 %1$d 分钟后恢复。已配对的设备不受影响。</string>
     <string name="sender_error_no_precise_location">没有精确位置权限，无法读取卫星定位。</string>
     <string name="sender_error_port_in_use">TCP 端口 %1$d 已被占用，平板暂时无法通过网络连接。可在「设置」里换一个端口。</string>
     <string name="sender_error_bluetooth">蓝牙通道启动失败，请确认蓝牙已开启。</string>
@@ -123,6 +126,7 @@
     <string name="receiver_status_stale">%1$s 的信号中断</string>
     <string name="receiver_status_no_mock">已连接 %1$s，但模拟位置未生效</string>
     <string name="receiver_trying">正在尝试：%1$s</string>
+    <string name="receiver_error_refused">手机拒绝了配对请求：配对码输错次数过多。请稍等片刻再试，并核对手机上的配对码。</string>
     <string name="receiver_error_not_found">没有找到手机。请确认手机上的发送端已启动，并且两台设备在同一个热点或 Wi-Fi 下。</string>
     <string name="receiver_hint_start">点「启动」后开始寻找手机。</string>
     <string name="receiver_hint_hotspot">最省事的方式：让这台设备连接手机的热点，会自动发现手机。</string>
@@ -261,8 +265,12 @@
     <string name="notif_sender_starting">正在启动…</string>
     <string name="notif_sender_location_off">系统定位未开启</string>
     <string name="notif_sender_waiting">等待平板连接</string>
-    <string name="notif_sender_no_fix">已连接 %1$d 台设备 · 正在搜索卫星</string>
-    <string name="notif_sender_streaming">正在向 %1$d 台设备发送定位 · 精度 %2$d m</string>
+    <plurals name="notif_sender_no_fix">
+        <item quantity="other">已连接 %1$d 台设备 · 正在搜索卫星</item>
+    </plurals>
+    <plurals name="notif_sender_streaming">
+        <item quantity="other">正在向 %1$d 台设备发送定位 · 精度 %2$d m</item>
+    </plurals>
     <string name="notif_receiver_starting">正在启动…</string>
     <string name="notif_receiver_searching">正在寻找手机…</string>
     <string name="notif_receiver_pairing">等待输入配对码</string>

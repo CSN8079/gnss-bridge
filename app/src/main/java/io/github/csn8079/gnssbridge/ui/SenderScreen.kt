@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -99,7 +100,7 @@ private fun SenderControlCard(state: SenderState, onStart: () -> Unit, preciseHi
         !state.locationEnabled -> stringResource(R.string.sender_status_location_off)
         state.lastFix == null -> stringResource(R.string.sender_status_searching)
         state.peers.isEmpty() -> stringResource(R.string.sender_status_waiting)
-        else -> stringResource(R.string.sender_status_streaming, state.peers.size)
+        else -> pluralStringResource(R.plurals.sender_status_streaming, state.peers.size, state.peers.size)
     }
     val ok: Boolean? = when {
         !state.running -> null
@@ -240,6 +241,9 @@ private fun SenderConnectionCard(state: SenderState, prefs: Prefs, showQr: Boole
             TextButton(onClick = { SenderRuntime.rotatePin() }) { Text(stringResource(R.string.action_change)) }
         }
         Text(stringResource(R.string.sender_pin_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (state.pairingPausedForMs > 0) {
+            HintLine(stringResource(R.string.sender_pairing_paused, (state.pairingPausedForMs + 59_999) / 60_000))
+        }
 
         if (showQr && pairingUri != null) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {

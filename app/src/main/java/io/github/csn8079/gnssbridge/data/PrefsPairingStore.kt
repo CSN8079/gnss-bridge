@@ -3,6 +3,7 @@ package io.github.csn8079.gnssbridge.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
+import androidx.core.content.edit
 import io.github.csn8079.gnssbridge.proto.Crypto
 import io.github.csn8079.gnssbridge.proto.TOKEN_BYTES
 import io.github.csn8079.gnssbridge.session.TokenStore
@@ -25,30 +26,30 @@ class PrefsPairingStore(context: Context) : TokenStore.SenderSide, TokenStore.Re
     val senderId: String by lazy {
         synchronized(lock) {
             prefs.getString(KEY_SENDER_ID, null) ?: UUID.randomUUID().toString()
-                .also { prefs.edit().putString(KEY_SENDER_ID, it).apply() }
+                .also { id -> prefs.edit { putString(KEY_SENDER_ID, id) } }
         }
     }
 
     var senderName: String
         get() = prefs.getString(KEY_SENDER_NAME, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_SENDER_NAME, value).apply()
+        set(value) = prefs.edit { putString(KEY_SENDER_NAME, value) }
 
     /** Six-digit pairing code for new receivers. Changing it does not affect paired devices. */
     var pin: String
         get() = prefs.getString(KEY_PIN, null)?.takeIf { it.length == PIN_LENGTH } ?: rotatePin()
-        set(value) = prefs.edit().putString(KEY_PIN, value).apply()
+        set(value) = prefs.edit { putString(KEY_PIN, value) }
 
     fun rotatePin(): String = Crypto.randomPin().also { pin = it }
 
     /** Last address that accepted a connection, tried first next time. */
     var lastTarget: String
         get() = prefs.getString(KEY_LAST_TARGET, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_LAST_TARGET, value).apply()
+        set(value) = prefs.edit { putString(KEY_LAST_TARGET, value) }
 
     /** Sender that accepted the last connection; its token is offered first on the next attempt. */
     var lastSenderId: String
         get() = prefs.getString(KEY_LAST_SENDER, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_LAST_SENDER, value).apply()
+        set(value) = prefs.edit { putString(KEY_LAST_SENDER, value) }
 
     override fun receiverToken(deviceId: String): ByteArray? = readToken(SENDER_PREFIX, deviceId)
 
@@ -71,17 +72,17 @@ class PrefsPairingStore(context: Context) : TokenStore.SenderSide, TokenStore.Re
     /** Records that a peer was seen just now without changing its token. */
     fun touchPeer(onSenderSide: Boolean, peerId: String) {
         val prefix = if (onSenderSide) SENDER_PREFIX else RECEIVER_PREFIX
-        prefs.edit().putLong(key(prefix, peerId, FIELD_SEEN), System.currentTimeMillis()).apply()
+        prefs.edit { putLong(key(prefix, peerId, FIELD_SEEN), System.currentTimeMillis()) }
     }
 
     private fun key(prefix: String, peerId: String, field: String) = "$prefix:$peerId:$field"
 
     private fun writePeer(prefix: String, peerId: String, token: ByteArray, name: String) {
-        prefs.edit()
-            .putString(key(prefix, peerId, FIELD_TOKEN), Base64.encodeToString(token, Base64.NO_WRAP))
-            .putString(key(prefix, peerId, FIELD_NAME), name)
-            .putLong(key(prefix, peerId, FIELD_SEEN), System.currentTimeMillis())
-            .apply()
+        prefs.edit {
+            putString(key(prefix, peerId, FIELD_TOKEN), Base64.encodeToString(token, Base64.NO_WRAP))
+            putString(key(prefix, peerId, FIELD_NAME), name)
+            putLong(key(prefix, peerId, FIELD_SEEN), System.currentTimeMillis())
+        }
     }
 
     private fun readToken(prefix: String, peerId: String): ByteArray? {
@@ -108,9 +109,7 @@ class PrefsPairingStore(context: Context) : TokenStore.SenderSide, TokenStore.Re
             .sortedByDescending { it.lastSeenMs }
 
     private fun removePeer(prefix: String, peerId: String) {
-        val editor = prefs.edit()
-        listOf(FIELD_TOKEN, FIELD_NAME, FIELD_SEEN).forEach { editor.remove(key(prefix, peerId, it)) }
-        editor.apply()
+        prefs.edit { listOf(FIELD_TOKEN, FIELD_NAME, FIELD_SEEN).forEach { remove(key(prefix, peerId, it)) } }
     }
 
     private companion object {

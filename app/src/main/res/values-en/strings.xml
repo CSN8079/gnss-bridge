@@ -87,7 +87,10 @@
     <string name="sender_status_location_off">System location is off</string>
     <string name="sender_status_searching">Searching for satellites…</string>
     <string name="sender_status_waiting">Waiting for a tablet…</string>
-    <string name="sender_status_streaming">Streaming to %1$d device(s)</string>
+    <plurals name="sender_status_streaming">
+        <item quantity="one">Streaming to %1$d device</item>
+        <item quantity="other">Streaming to %1$d devices</item>
+    </plurals>
     <string name="sender_waiting_gnss">No position yet. Wait near a window or outdoors, and make sure system location is on.</string>
     <string name="sender_hint_precise">Location is granted, but only \"approximate\". The sender needs \"precise\" to read satellite positions.</string>
     <string name="sender_hint_location_off">This device\'s location switch is off, so no position can be read.</string>
@@ -98,11 +101,12 @@
     <string name="sender_no_address">No network address yet. It appears here once the hotspot or Wi-Fi is on.</string>
     <string name="sender_no_receivers">No device connected yet. Start the receiver on the tablet.</string>
     <string name="sender_pin_hint">The pairing code is only for the first connection of a new device; changing it leaves paired devices alone.</string>
+    <string name="sender_pairing_paused">Too many wrong pairing codes, so pairing new devices is paused (minutes remaining: %1$d). Paired devices are not affected.</string>
     <string name="sender_error_no_precise_location">Without precise location permission the satellite position cannot be read.</string>
     <string name="sender_error_port_in_use">TCP port %1$d is taken, so the tablet cannot connect over the network for now. Pick another port in Settings.</string>
     <string name="sender_error_bluetooth">The Bluetooth channel could not start. Make sure Bluetooth is on.</string>
-    <string name="status_tcp_listening">TCP port %1$d listening</string>
-    <string name="status_tcp_down">TCP port %1$d not listening</string>
+    <string name="status_tcp_listening">Listening on TCP port %1$d</string>
+    <string name="status_tcp_down">Not listening on TCP port %1$d</string>
     <string name="status_udp_on">Auto-discovery is on</string>
     <string name="status_udp_off">Auto-discovery unavailable (manual addresses still work)</string>
     <string name="status_bluetooth_on">Bluetooth channel is on</string>
@@ -111,7 +115,7 @@
     <string name="label_pin">Pairing code</string>
     <string name="qr_hint">Scan with \"Receiver → Scan QR code\" on the tablet: address and pairing code are filled in automatically.</string>
     <string name="qr_content_description">Pairing QR code</string>
-    <string name="peer_detail">RTT %1$s ms · %2$d frames sent</string>
+    <string name="peer_detail">RTT %1$s ms · frames sent: %2$d</string>
 
     <!-- Receiver -->
     <string name="receiver_title">Receiver</string>
@@ -123,12 +127,13 @@
     <string name="receiver_status_stale">Signal from %1$s lost</string>
     <string name="receiver_status_no_mock">Connected to %1$s, but mock location is not active</string>
     <string name="receiver_trying">Trying: %1$s</string>
+    <string name="receiver_error_refused">The phone refused the request: too many wrong pairing codes. Wait a little, then check the code shown on the phone.</string>
     <string name="receiver_error_not_found">The phone was not found. Make sure its sender is running and both devices are on the same hotspot or Wi-Fi.</string>
     <string name="receiver_hint_start">Tap \"Start\" to look for the phone.</string>
     <string name="receiver_hint_hotspot">The easiest way: connect this device to the phone\'s hotspot and it is found automatically.</string>
     <string name="receiver_hint_pin">Enter the six-digit pairing code shown on the phone\'s \"Sender\" screen in the dialog.</string>
     <string name="receiver_hint_location_switch">This device\'s location switch is off, so other apps cannot receive positions.</string>
-    <string name="receiver_hint_not_injected">%1$d positions were received but not handed to the system, because mock location is not active.</string>
+    <string name="receiver_hint_not_injected">Positions received so far: %1$d. None of them reached the system, because mock location is not active.</string>
     <string name="receiver_stale">No position for %1$s; apps may no longer be updating.</string>
     <string name="receiver_waiting_fix">Connected, waiting for the first position…</string>
     <string name="receiver_no_paired">No paired phone yet.</string>
@@ -241,7 +246,7 @@
     <string name="diag_subtitle">A system-level read-back, environment facts and the event log.</string>
     <string name="diag_readback">System location read-back</string>
     <string name="diag_readback_summary">This is what the system location service hands to an ordinary app, i.e. what navigation and other apps see. Needs location permission.</string>
-    <string name="diag_readback_count">%1$d received</string>
+    <string name="diag_readback_count">Received: %1$d</string>
     <string name="diag_readback_detail">accuracy %1$s · %2$s ago</string>
     <string name="diag_mock">mock</string>
     <string name="diag_real">real</string>
@@ -249,7 +254,7 @@
     <string name="diag_runtime">Runtime</string>
     <string name="diag_sender">Sender</string>
     <string name="diag_receiver">Receiver</string>
-    <string name="diag_sender_summary">%1$d connected · fix %2$s ago · %3$s Hz</string>
+    <string name="diag_sender_summary">Devices connected: %1$d · fix %2$s ago · %3$s Hz</string>
     <string name="diag_log">Event log</string>
     <string name="diag_log_empty">Nothing recorded yet.</string>
     <string name="diag_share_subject">GNSS Bridge diagnostics</string>
@@ -261,8 +266,14 @@
     <string name="notif_sender_starting">Starting…</string>
     <string name="notif_sender_location_off">System location is off</string>
     <string name="notif_sender_waiting">Waiting for a tablet</string>
-    <string name="notif_sender_no_fix">%1$d device(s) connected · searching for satellites</string>
-    <string name="notif_sender_streaming">Streaming to %1$d device(s) · accuracy %2$d m</string>
+    <plurals name="notif_sender_no_fix">
+        <item quantity="one">%1$d device connected · searching for satellites</item>
+        <item quantity="other">%1$d devices connected · searching for satellites</item>
+    </plurals>
+    <plurals name="notif_sender_streaming">
+        <item quantity="one">Streaming to %1$d device · accuracy %2$d m</item>
+        <item quantity="other">Streaming to %1$d devices · accuracy %2$d m</item>
+    </plurals>
     <string name="notif_receiver_starting">Starting…</string>
     <string name="notif_receiver_searching">Searching for the phone…</string>
     <string name="notif_receiver_pairing">Waiting for the pairing code</string>

@@ -2,6 +2,7 @@ package io.github.csn8079.gnssbridge.receiver
 
 import android.content.Context
 import android.content.Intent
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import io.github.csn8079.gnssbridge.data.AppSettings
 import io.github.csn8079.gnssbridge.data.FixView
@@ -99,6 +100,13 @@ object ReceiverRuntime {
     }
 
     fun update(transform: (ReceiverState) -> ReceiverState) = _state.update(transform)
+
+    @VisibleForTesting
+    internal fun reset() {
+        _state.value = ReceiverState()
+        service = null
+        pendingPin = null
+    }
 
     fun start(context: Context) {
         ContextCompat.startForegroundService(context, Intent(context, ReceiverService::class.java).setAction(Actions.START))

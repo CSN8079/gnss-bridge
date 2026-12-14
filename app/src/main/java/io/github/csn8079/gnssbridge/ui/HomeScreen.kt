@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -72,7 +73,7 @@ fun HomeScreen(onOpen: (String) -> Unit) {
             val ok: Boolean?
             when {
                 sender.running && sender.peers.isNotEmpty() -> {
-                    status = stringResource(R.string.sender_status_streaming, sender.peers.size)
+                    status = pluralStringResource(R.plurals.sender_status_streaming, sender.peers.size, sender.peers.size)
                     ok = sender.locationEnabled
                 }
 

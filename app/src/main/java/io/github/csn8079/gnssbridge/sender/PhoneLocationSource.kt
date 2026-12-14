@@ -1,12 +1,15 @@
 package io.github.csn8079.gnssbridge.sender
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
 import android.location.OnNmeaMessageListener
+import androidx.core.content.ContextCompat
 import io.github.csn8079.gnssbridge.platform.DiagLog
 import java.util.concurrent.Executors
 
@@ -94,6 +97,11 @@ class PhoneLocationSource(private val context: Context) {
     fun satelliteStatus(): GnssStatus? = lastSatelliteStatus
 
     private fun register(config: Settings): Boolean {
+        // The user can withdraw the permission while we are running; the framework then throws.
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            DiagLog.e(TAG, "not registering for location: precise location permission missing")
+            return false
+        }
         var gpsOk = false
         try {
             val gps = LocationRequest.Builder(config.intervalMs)
@@ -106,6 +114,8 @@ class PhoneLocationSource(private val context: Context) {
                 .build()
             locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, gps, executor, listener)
             gpsOk = true
+        } catch (e: SecurityException) {
+            DiagLog.e(TAG, "GPS registration refused: location permission revoked")
         } catch (e: Exception) {
             DiagLog.e(TAG, "GPS registration failed", e)
         }

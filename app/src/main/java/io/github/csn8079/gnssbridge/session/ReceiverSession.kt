@@ -23,8 +23,12 @@ import io.github.csn8079.gnssbridge.proto.Status
 import io.github.csn8079.gnssbridge.proto.Welcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.security.GeneralSecurityException
 
@@ -37,11 +41,15 @@ class ReceiverSession(
     private val tokens: TokenStore.ReceiverSide,
     /** Sender whose pairing token is offered, when the receiver already knows who it is calling. */
     private val expectedSenderId: String?,
+    /** Sender named by the pairing code the user scanned, when there was one. */
+    private val scannedSenderId: String? = null,
     /** Asks the user for the pairing code; `attempt` counts previous wrong entries. Null gives up. */
     private val requestPin: suspend (attempt: Int) -> String?,
     private val listener: Listener,
     log: (String) -> Unit = {},
     idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS,
+    /** How often the pairing-code prompt checks that the phone is still there. */
+    private val pinKeepaliveMs: Long = PIN_KEEPALIVE_MS,
 ) : WireSession(scope, link, log, idleTimeoutMs) {
 
     interface Listener {
@@ -82,6 +90,11 @@ class ReceiverSession(
     var framesReceived: Long = 0
         private set
 
+    /** True when the sender refused the handshake with a REJECT frame, e.g. after wrong pairing codes. */
+    @Volatile
+    var refused: Boolean = false
+        private set
+
     /** Set when the sender announced its shutdown (for example "user stopped"); null on link failure. */
     @Volatile
     var peerByeReason: String? = null
@@ -108,6 +121,8 @@ class ReceiverSession(
             reason = "security: ${e.message}"
         } catch (e: SecurityException) {
             reason = "security: ${e.message}"
+        } catch (e: Refusal) {
+            reason = e.message
         } catch (e: Exception) {
             reason = "${e.javaClass.simpleName}: ${e.message}"
             log("${link.description}: unexpected error ($e)")
@@ -140,6 +155,13 @@ class ReceiverSession(
             return e.message
         }
 
+        // A scanned code names the phone it came from. If somebody else answers, the code must
+        // not be typed into that device, so this is checked before the user is asked.
+        if (scannedSenderId != null && challenge.senderId != scannedSenderId) {
+            log("${link.description}: expected sender $scannedSenderId but ${challenge.senderId} answered")
+            return "not the phone the code was scanned from"
+        }
+
         val shared = try {
             Crypto.ecdh(eph.private, challenge.ephPub)
         } catch (e: GeneralSecurityException) {
@@ -166,14 +188,18 @@ class ReceiverSession(
             return null
         }
 
+        // The phone may turn a newcomer away at once, for example while it pauses new pairings
+        // after too many wrong codes; then there is no point in asking for a code.
+        if (awaitInput(EARLY_REJECT_WAIT_MS)) {
+            val early = readEncrypted()
+            if (early.messageType != MsgType.REJECT) return "unexpected reply 0x${early.messageType.toString(16)}"
+            refused = true
+            return "pairing refused by the sender"
+        }
+
         var attempt = 0
         while (attempt < MAX_PIN_ATTEMPTS) {
-            watchdogPaused = true
-            val pin = try {
-                requestPin(attempt)
-            } finally {
-                watchdogPaused = false
-            }
+            val pin = askForPin(attempt)
             if (pin == null) return "pairing cancelled"
             touch()
             writeRaw(sealNow(MsgType.AUTH, Auth(Handshake.pinProof(shared, pin.trim())).encode()))
@@ -191,8 +217,12 @@ class ReceiverSession(
                 }
 
                 MsgType.REJECT -> {
+                    refused = true
                     val reject = Reject.decode(ByteReader(reply.payload))
                     if (reject.reason == RejectReason.TOO_MANY_ATTEMPTS) return "too many wrong PIN attempts"
+                    // Anything other than "wrong code" (such as pairings being paused on the phone)
+                    // is not going to change if the user simply types another code.
+                    if (reject.reason != RejectReason.BAD_PIN) return "pairing refused by the sender"
                     attempt++
                 }
 
@@ -200,6 +230,43 @@ class ReceiverSession(
             }
         }
         return "pairing refused"
+    }
+
+    /** What the user typed; a class of its own because null is a valid answer ("give up"). */
+    private class Answer(val value: String?)
+
+    /** Ends a session the sender refused while the prompt was open; the message is the reason. */
+    private class Refusal(message: String) : Exception(message)
+
+    /**
+     * Asks the user for the code while pinging the phone now and then. That keeps the session
+     * alive on both sides for as long as the prompt is really open, and when the phone is
+     * stopped or goes out of range the prompt is taken down instead of left hanging.
+     */
+    private suspend fun askForPin(attempt: Int): String? = coroutineScope {
+        val answer = async { requestPin(attempt) }
+        try {
+            awaitAnswer(answer)
+        } finally {
+            // The session is over either way: make sure the prompt is taken down with it.
+            answer.cancel()
+        }
+    }
+
+    /** Waits for [answer], pinging the phone whenever it is not ready yet. */
+    private suspend fun awaitAnswer(answer: Deferred<String?>): String? {
+        while (true) {
+            val typed = withTimeoutOrNull(pinKeepaliveMs) { Answer(answer.await()) }
+            if (typed != null) return typed.value
+            writeRaw(sealNow(MsgType.PING, Ping(System.nanoTime()).encode()))
+            val reply = readEncrypted()
+            if (reply.messageType == MsgType.REJECT) {
+                // A refusal that was still on its way when the prompt went up.
+                refused = true
+                throw Refusal("pairing refused by the sender")
+            }
+            if (reply.messageType != MsgType.PONG) throw ProtocolException("unexpected reply 0x${reply.messageType.toString(16)}")
+        }
     }
 
     private fun adopt(id: String, name: String) {
@@ -244,5 +311,9 @@ class ReceiverSession(
 
     companion object {
         const val MAX_PIN_ATTEMPTS = 5
+        const val PIN_KEEPALIVE_MS = 5_000L
+
+        /** The phone answers an outright refusal immediately; this only covers its travel time. */
+        private const val EARLY_REJECT_WAIT_MS = 400L
     }
 }

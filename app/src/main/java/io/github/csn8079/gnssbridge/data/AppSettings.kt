@@ -1,7 +1,9 @@
 package io.github.csn8079.gnssbridge.data
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,29 +83,38 @@ object AppSettings {
     private const val KEY_NMEA_TARGET = "nmea_target"
 
     private val lock = Any()
-    private lateinit var prefs: SharedPreferences
+    private var prefs: SharedPreferences? = null
     private val _state = MutableStateFlow(Prefs())
     val state: StateFlow<Prefs> = _state.asStateFlow()
 
     fun init(context: Context) {
         synchronized(lock) {
-            if (::prefs.isInitialized) return
+            if (prefs != null) return
             prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             _state.value = read()
         }
     }
 
+    /** Drops everything so that another application context (in a test) can initialise again. */
+    @VisibleForTesting
+    internal fun reset() {
+        synchronized(lock) {
+            prefs = null
+            _state.value = Prefs()
+        }
+    }
+
     fun update(transform: (Prefs) -> Prefs) {
         synchronized(lock) {
-            check(::prefs.isInitialized) { "AppSettings.init() was not called" }
+            val current = checkNotNull(prefs) { "AppSettings.init() was not called" }
             val next = transform(_state.value)
-            write(next)
+            write(current, next)
             _state.value = next
         }
     }
 
     private fun read(): Prefs {
-        val p = prefs
+        val p = checkNotNull(prefs)
         return Prefs(
             tcpPort = p.getInt(KEY_TCP_PORT, Prefs.DEFAULT_PORT),
             senderIntervalMs = p.getLong(KEY_SENDER_INTERVAL, Prefs().senderIntervalMs),
@@ -130,26 +141,26 @@ object AppSettings {
         return ConnectMode.entries.firstOrNull { it.name == stored } ?: ConnectMode.AUTO
     }
 
-    private fun write(v: Prefs) {
-        prefs.edit()
-            .putInt(KEY_TCP_PORT, v.tcpPort)
-            .putLong(KEY_SENDER_INTERVAL, v.senderIntervalMs)
-            .putBoolean(KEY_SENDER_NETWORK, v.senderIncludeNetwork)
-            .putBoolean(KEY_SENDER_BLUETOOTH, v.senderBluetooth)
-            .putBoolean(KEY_SENDER_NMEA, v.senderForwardNmea)
-            .putBoolean(KEY_SENDER_KEEP_AWAKE, v.senderKeepAwake)
-            .putBoolean(KEY_SENDER_AUTOSTART, v.senderAutostart)
-            .putBoolean(KEY_SENDER_ENABLED, v.senderEnabled)
-            .putBoolean(KEY_RECEIVER_AUTOSTART, v.receiverAutostart)
-            .putBoolean(KEY_RECEIVER_ENABLED, v.receiverEnabled)
-            .putString(KEY_CONNECT_MODE, v.connectMode.name)
-            .putString(KEY_MANUAL_TARGET, v.manualTarget)
-            .putString(KEY_BLUETOOTH_ADDRESS, v.bluetoothAddress)
-            .putBoolean(KEY_SMOOTHING, v.smoothing)
-            .putLong(KEY_STALE_MS, v.staleAfterMs)
-            .putBoolean(KEY_FORWARD_NMEA, v.forwardNmea)
-            .putString(KEY_NMEA_TARGET, v.nmeaTarget)
-            .apply()
+    private fun write(prefs: SharedPreferences, v: Prefs) {
+        prefs.edit {
+            putInt(KEY_TCP_PORT, v.tcpPort)
+            putLong(KEY_SENDER_INTERVAL, v.senderIntervalMs)
+            putBoolean(KEY_SENDER_NETWORK, v.senderIncludeNetwork)
+            putBoolean(KEY_SENDER_BLUETOOTH, v.senderBluetooth)
+            putBoolean(KEY_SENDER_NMEA, v.senderForwardNmea)
+            putBoolean(KEY_SENDER_KEEP_AWAKE, v.senderKeepAwake)
+            putBoolean(KEY_SENDER_AUTOSTART, v.senderAutostart)
+            putBoolean(KEY_SENDER_ENABLED, v.senderEnabled)
+            putBoolean(KEY_RECEIVER_AUTOSTART, v.receiverAutostart)
+            putBoolean(KEY_RECEIVER_ENABLED, v.receiverEnabled)
+            putString(KEY_CONNECT_MODE, v.connectMode.name)
+            putString(KEY_MANUAL_TARGET, v.manualTarget)
+            putString(KEY_BLUETOOTH_ADDRESS, v.bluetoothAddress)
+            putBoolean(KEY_SMOOTHING, v.smoothing)
+            putLong(KEY_STALE_MS, v.staleAfterMs)
+            putBoolean(KEY_FORWARD_NMEA, v.forwardNmea)
+            putString(KEY_NMEA_TARGET, v.nmeaTarget)
+        }
     }
 }
 

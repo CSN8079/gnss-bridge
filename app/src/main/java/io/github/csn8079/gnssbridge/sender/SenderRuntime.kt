@@ -2,6 +2,7 @@ package io.github.csn8079.gnssbridge.sender
 
 import android.content.Context
 import android.content.Intent
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import io.github.csn8079.gnssbridge.data.FixView
 import io.github.csn8079.gnssbridge.data.HostPort
@@ -55,6 +56,8 @@ data class SenderState(
     val startedAtMs: Long = 0,
     val pairedDevices: List<TokenStore.Peer> = emptyList(),
     val nmeaTail: List<String> = emptyList(),
+    /** Time until new receivers may pair again after too many wrong pairing codes; 0 when they may now. */
+    val pairingPausedForMs: Long = 0,
 ) {
     /** Age of the last fix in milliseconds, or -1 when none has arrived yet. */
     fun fixAgeMs(nowMs: Long): Long = if (lastFixAtMs == 0L) -1L else (nowMs - lastFixAtMs).coerceAtLeast(0)
@@ -81,6 +84,12 @@ object SenderRuntime {
     }
 
     fun update(transform: (SenderState) -> SenderState) = _state.update(transform)
+
+    @VisibleForTesting
+    internal fun reset() {
+        _state.value = SenderState()
+        service = null
+    }
 
     fun start(context: Context) {
         ContextCompat.startForegroundService(context, Intent(context, SenderService::class.java).setAction(Actions.START))

@@ -34,6 +34,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -61,10 +62,11 @@ class SessionTest {
         private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
 
         /** Blocks until a receiver connects, then hands out the sender's end of the socket. */
-        fun acceptLink(): TcpLink {
+        fun acceptLink(uplinkDelayMs: Long = 0L): Link {
             val socket = server.accept()
             socket.tcpNoDelay = true
-            return TcpLink(socket, "sender end")
+            val link = TcpLink(socket, "sender end")
+            return if (uplinkDelayMs > 0) SlowUplink(link, uplinkDelayMs) else link
         }
 
         fun connectLink(): TcpLink {
@@ -115,7 +117,7 @@ class SessionTest {
     private class ReceiverHandle(val session: ReceiverSession, val listener: RecordingListener, val job: Deferred<Unit>)
 
     /** One sender identity and one receiver identity talking over a single loopback listener. */
-    private inner class Harness(val pin: String = PIN) {
+    private inner class Harness(val pin: String = PIN, val throttle: PinThrottle? = null, val senderId: String = SENDER_ID) {
         val senderTokens = InMemoryTokenStore()
         val receiverTokens = InMemoryTokenStore()
         val senderSessions = CopyOnWriteArrayList<SenderSession>()
@@ -124,27 +126,52 @@ class SessionTest {
 
         fun startSender(idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS): Deferred<Unit> = scope.async(Dispatchers.IO) {
             val link = loops.last().acceptLink()
-            SenderSession(scope, link, SENDER_ID, SENDER_NAME, { pin }, senderTokens, { event ->
+            SenderSession(scope, link, senderId, SENDER_NAME, { pin }, senderTokens, { event ->
                 when (event) {
                     is SenderSession.Event.Established -> senderSessions += event.session
                     is SenderSession.Event.Closed -> senderClosures.add(event.reason)
                 }
-            }, { senderLog += it }, idleTimeoutMs).run()
+            }, { senderLog += it }, idleTimeoutMs, throttle).run()
         }
 
         fun startReceiver(
             requestPin: suspend (attempt: Int) -> String?,
             expectedSenderId: String? = null,
             idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS,
+            pinKeepaliveMs: Long = ReceiverSession.PIN_KEEPALIVE_MS,
+            scannedSenderId: String? = null,
         ): ReceiverHandle {
             val listener = RecordingListener()
             val session = ReceiverSession(
                 scope, loops.last().connectLink(), RECEIVER_ID, RECEIVER_NAME, receiverTokens,
-                expectedSenderId, requestPin, listener, {}, idleTimeoutMs,
+                expectedSenderId, scannedSenderId, requestPin, listener, {}, idleTimeoutMs, pinKeepaliveMs,
             )
             val job = scope.async(Dispatchers.IO) { session.run() }
             return ReceiverHandle(session, listener, job)
         }
+    }
+
+    /** A link whose writes reach the peer only after [delayMs], like a slow radio link. */
+    private class SlowUplink(private val inner: Link, private val delayMs: Long) : Link by inner {
+        override val outputStream: OutputStream
+            get() {
+                val buffered = java.io.ByteArrayOutputStream()
+                return object : OutputStream() {
+                    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        buffered.write(b, off, len)
+                    }
+
+                    override fun flush() {
+                        if (buffered.size() == 0) return
+                        Thread.sleep(delayMs)
+                        inner.outputStream.write(buffered.toByteArray())
+                        inner.outputStream.flush()
+                        buffered.reset()
+                    }
+                }
+            }
     }
 
     /** A thread-safe, multi-shot promise: every closure reason can be observed. */
@@ -296,6 +323,172 @@ class SessionTest {
     }
 
     @Test
+    fun wrongCodesAcrossConnectionsPauseNewPairingsButNotPairedReceivers() {
+        runBlocking {
+            loops += Loopback()
+            val h = Harness(throttle = PinThrottle(clock = { 0L }, failuresBeforePause = 8))
+
+            // A receiver pairs while the coast is clear.
+            val paired = h.startReceiver(requestPin = { PIN })
+            val pairedSender = h.startSender()
+            withTimeout(TIMEOUT) { paired.listener.up.await() }
+            paired.session.signOff("bye")
+            withTimeout(TIMEOUT) { paired.listener.down.await(); pairedSender.await() }
+
+            // Someone else burns five codes in one session and five more in the next.
+            repeat(2) {
+                val guesser = h.startReceiver(requestPin = { "999999" })
+                val guesserSender = h.startSender()
+                val reason = withTimeout(TIMEOUT) { guesser.listener.down.await() }
+                assertTrue(reason, reason == "too many wrong PIN attempts" || reason == "pairing refused")
+                withTimeout(TIMEOUT) { guesserSender.await() }
+            }
+
+            // From now on a newcomer is turned away without being asked for a code...
+            val newcomer = h.startReceiver(requestPin = { error("pairing is paused, so the PIN must not be requested") })
+            val newcomerSender = h.startSender()
+            assertEquals("pairing refused by the sender", withTimeout(TIMEOUT) { newcomer.listener.down.await() })
+            assertTrue(newcomer.session.refused)
+            withTimeout(TIMEOUT) { newcomerSender.await() }
+            assertEquals(listOf(RECEIVER_ID), h.senderTokens.receivers().map { it.id })
+
+            // ...while the receiver that paired earlier is not affected.
+            val again = h.startReceiver(requestPin = { error("paired receiver must not be asked for a PIN") }, expectedSenderId = SENDER_ID)
+            val againSender = h.startSender()
+            withTimeout(TIMEOUT) { again.listener.up.await() }
+            again.session.close()
+            withTimeout(TIMEOUT) { again.listener.down.await(); againSender.await() }
+        }
+    }
+
+    @Test
+    fun thePromptKeepsTheLinkAliveForAsLongAsTheUserNeeds() {
+        runBlocking {
+            loops += Loopback()
+            val h = Harness()
+
+            // Both watchdogs drop a silent peer after 1.2 s; the "user" needs much longer than that.
+            val senderJob = h.startSender(idleTimeoutMs = SHORT_IDLE_MS)
+            val receiver = h.startReceiver(requestPin = {
+                delay(SHORT_IDLE_MS + 1_500)
+                PIN
+            }, idleTimeoutMs = SHORT_IDLE_MS, pinKeepaliveMs = 200)
+
+            withTimeout(TIMEOUT) { receiver.listener.up.await() }
+            assertTrue(receiver.session.paired)
+            val sender = awaitUntil { h.senderSessions.firstOrNull() }
+            assertTrue(sender.established)
+            withTimeout(TIMEOUT) { h.senderClosures.awaitIndex(0); receiver.listener.down.await(); senderJob.await() }
+        }
+    }
+
+    @Test
+    fun aPhoneThatGoesAwayTakesThePromptDown() {
+        runBlocking {
+            loops += Loopback()
+            val h = Harness()
+            val senderBox = CompletableDeferred<SenderSession>()
+            val senderJob = scope.async(Dispatchers.IO) {
+                val session = SenderSession(scope, loops.last().acceptLink(), SENDER_ID, SENDER_NAME, { PIN }, h.senderTokens, {}, { h.senderLog += it })
+                senderBox.complete(session)
+                session.run()
+            }
+            var prompted = CompletableDeferred<Unit>()
+            var promptTakenDown = false
+            // A user who never answers, as if the tablet were left on the table.
+            val receiver = h.startReceiver(requestPin = {
+                prompted.complete(Unit)
+                try {
+                    delay(60_000)
+                } finally {
+                    promptTakenDown = true
+                }
+                PIN
+            }, pinKeepaliveMs = 200)
+
+            withTimeout(TIMEOUT) { prompted.await() }
+            senderBox.await().close() // the phone is stopped, goes out of range or runs out of battery
+            val reason = withTimeout(TIMEOUT) { receiver.listener.down.await() }
+            assertNotNull(reason)
+            assertTrue("the prompt was left hanging", promptTakenDown)
+            withTimeout(TIMEOUT) { receiver.job.await(); senderJob.await() }
+        }
+    }
+
+    @Test
+    fun anAbandonedPromptDoesNotTieUpTheSender() {
+        runBlocking {
+            loops += Loopback()
+            val h = Harness()
+            val senderJob = h.startSender(idleTimeoutMs = SHORT_IDLE_MS)
+            // Opens a pairing but never answers and never pings either.
+            val receiver = h.startReceiver(requestPin = {
+                delay(60_000)
+                PIN
+            }, pinKeepaliveMs = 60_000)
+
+            withTimeout(SHORT_IDLE_MS + 5_000) { senderJob.await() }
+            assertTrue(h.senderLog.any { it.contains("peer silent for ${SHORT_IDLE_MS / 1000} s") })
+            assertTrue(h.senderTokens.receivers().isEmpty())
+            receiver.job.cancel()
+        }
+    }
+
+    @Test
+    fun aScannedCodeIsNotTypedIntoADifferentDevice() {
+        runBlocking {
+            loops += Loopback()
+            // The code was scanned from one phone, but another sender (say a neighbour's) is what answers.
+            val h = Harness(senderId = "someone-elses-phone")
+            val senderJob = h.startSender()
+            val receiver = h.startReceiver(
+                requestPin = { error("the code must not be asked for when another device answers") },
+                scannedSenderId = SENDER_ID,
+            )
+
+            assertEquals("not the phone the code was scanned from", withTimeout(TIMEOUT) { receiver.listener.down.await() })
+            withTimeout(TIMEOUT) { senderJob.await() }
+            assertTrue(h.senderTokens.receivers().isEmpty())
+            assertTrue(h.receiverTokens.senders().isEmpty())
+        }
+    }
+
+    @Test
+    fun aRefusalThatArrivesLateStillTakesThePromptDown() {
+        runBlocking {
+            loops += Loopback()
+            // Pairings are paused on the phone, and its refusal needs longer to arrive than the
+            // receiver waits before asking for a code.
+            val throttle = PinThrottle(clock = { 0L }, failuresBeforePause = 1).apply { wrongCode() }
+            val senderJob = scope.async(Dispatchers.IO) {
+                val link = loops.last().acceptLink(uplinkDelayMs = 800)
+                SenderSession(scope, link, SENDER_ID, SENDER_NAME, { PIN }, InMemoryTokenStore(), {}, throttle = throttle).run()
+            }
+            var promptTakenDown = false
+            val listener = RecordingListener()
+            val receiver = ReceiverSession(
+                scope, loops.last().connectLink(), RECEIVER_ID, RECEIVER_NAME, InMemoryTokenStore(), null, null,
+                requestPin = {
+                    try {
+                        delay(60_000)
+                    } finally {
+                        promptTakenDown = true
+                    }
+                    PIN
+                },
+                listener = listener,
+                pinKeepaliveMs = 200,
+            )
+            val receiverJob = scope.async(Dispatchers.IO) { receiver.run() }
+
+            assertEquals("pairing refused by the sender", withTimeout(TIMEOUT) { listener.down.await() })
+            assertTrue(receiver.refused)
+            assertTrue("the prompt was left hanging", promptTakenDown)
+            withTimeout(TIMEOUT) { receiverJob.await(); senderJob.await() }
+        }
+    }
+
+    @Test
     fun refusesAnImpostorThatCannotProveTheSendersIdentity() {
         runBlocking {
             loops += Loopback()
@@ -342,7 +535,7 @@ class SessionTest {
             // A receiver whose peer never answers the HELLO.
             val listener = RecordingListener()
             val receiverSession = ReceiverSession(
-                scope, loops.last().connectLink(), RECEIVER_ID, RECEIVER_NAME, InMemoryTokenStore(), null,
+                scope, loops.last().connectLink(), RECEIVER_ID, RECEIVER_NAME, InMemoryTokenStore(), null, null,
                 { null }, listener, {}, idleTimeoutMs = SHORT_IDLE_MS,
             )
             val receiverJob = scope.async(Dispatchers.IO) { receiverSession.run() }

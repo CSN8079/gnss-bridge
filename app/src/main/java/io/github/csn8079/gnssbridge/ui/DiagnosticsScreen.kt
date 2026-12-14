@@ -1,6 +1,7 @@
 package io.github.csn8079.gnssbridge.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.location.LocationListener
@@ -97,7 +98,7 @@ class LocationReadback(private val context: Context) {
     /** Subscribes to every provider the device has; false when none could be subscribed. */
     fun start(): Boolean {
         stop()
-        if (!Perms.hasCoarseLocation(context)) return false
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false
         val executor = ContextCompat.getMainExecutor(context)
         var any = false
         for (provider in locationManager.allProviders) {
@@ -105,6 +106,8 @@ class LocationReadback(private val context: Context) {
                 val request = LocationRequest.Builder(500L).setMinUpdateIntervalMillis(100L).setMinUpdateDistanceMeters(0f).build()
                 locationManager.requestLocationUpdates(provider, request, executor, listener)
                 any = true
+            } catch (e: SecurityException) {
+                DiagLog.w("readback", "cannot subscribe to $provider: location permission missing")
             } catch (e: Exception) {
                 DiagLog.w("readback", "cannot subscribe to $provider: $e")
             }

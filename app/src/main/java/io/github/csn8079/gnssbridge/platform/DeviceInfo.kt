@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import java.util.UUID
 
 /** Device facts used for display names and for guessing the role this device should play. */
@@ -42,7 +43,7 @@ object DeviceInfo {
         val prefs = context.getSharedPreferences("identity", Context.MODE_PRIVATE)
         prefs.getString("receiver_id", null)?.let { return it }
         val id = UUID.randomUUID().toString()
-        prefs.edit().putString("receiver_id", id).apply()
+        prefs.edit { putString("receiver_id", id) }
         return id
     }
 }

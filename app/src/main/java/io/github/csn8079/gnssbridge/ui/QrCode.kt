@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -50,7 +51,7 @@ private fun encodeQr(content: String, sizePx: Int): Bitmap? = try {
             pixels[index++] = if (matrix.get(x, y)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
         }
     }
-    Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+    createBitmap(sizePx, sizePx).apply {
         setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
     }
 } catch (_: Exception) {

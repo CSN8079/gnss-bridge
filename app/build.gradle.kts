@@ -139,10 +139,11 @@ dependencies {
 }
 
 // Copies every APK that has been built into <repo>/dist (git-ignored), which is convenient
-// when build outputs were redirected. Usage: `gradlew assembleRelease collectApk`.
+// when build outputs were redirected. Usage: `gradlew collectApk` builds both variants first.
 val collectApk by tasks.registering(Copy::class) {
     group = "build"
-    description = "Copies built APKs into dist/."
+    description = "Builds debug and release APKs and copies them into dist/."
+    dependsOn("assembleDebug", "assembleRelease")
     from(layout.buildDirectory.dir("outputs/apk")) {
         include("**/*.apk")
         includeEmptyDirs = false

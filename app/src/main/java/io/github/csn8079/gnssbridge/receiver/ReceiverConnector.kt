@@ -62,6 +62,8 @@ class ReceiverConnector(
         val lastTarget: HostPort?,
         /** Sender whose pairing token should be offered, when known. */
         val expectedSenderId: String?,
+        /** Sender named by the scanned pairing code; any other device answering is refused. */
+        val scannedSenderId: String? = null,
         /** Targets whose handshake just failed during this connection cycle. */
         val rejected: Set<String>,
         /** Receives short progress messages for the status line. */
@@ -122,7 +124,7 @@ class ReceiverConnector(
             request.report("bluetooth")
             try {
                 val adapter = BtProfile.adapter(context) ?: return@withContext null
-                val link = BtClient.connect(adapter, prefs.bluetoothAddress)
+                val link = BtClient.connect(context, adapter, prefs.bluetoothAddress)
                 val target = Target(prefs.bluetoothAddress, port, null, link.description, trusted = true)
                 return@withContext candidate(link, target, request)
             } catch (e: Exception) {
@@ -138,7 +140,7 @@ class ReceiverConnector(
         // the next candidate gets its turn.
         val timeout = if (target.trusted) WireSession.IDLE_TIMEOUT_MS else CANDIDATE_TIMEOUT_MS
         val session = ReceiverSession(
-            scope, link, deviceId, deviceName, tokens, request.expectedSenderId, requestPin, listener,
+            scope, link, deviceId, deviceName, tokens, request.expectedSenderId, request.scannedSenderId, requestPin, listener,
             { message -> DiagLog.i("session", message) }, timeout,
         )
         return Candidate(target.key, target.description, session)

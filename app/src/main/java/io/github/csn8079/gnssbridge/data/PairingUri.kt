@@ -1,6 +1,7 @@
 package io.github.csn8079.gnssbridge.data
 
 import android.net.Uri
+import androidx.core.net.toUri
 
 /**
  * `gnssbridge://pair?i=<sender id>&a=<host:port>&p=<PIN>`
@@ -27,7 +28,7 @@ object PairingUri {
 
     fun decode(text: String): Payload? {
         val uri = try {
-            Uri.parse(text.trim())
+            text.trim().toUri()
         } catch (_: Exception) {
             return null
         }

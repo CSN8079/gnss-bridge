@@ -1,10 +1,13 @@
 package io.github.csn8079.gnssbridge.net
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import io.github.csn8079.gnssbridge.platform.DiagLog
 import io.github.csn8079.gnssbridge.session.Link
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +52,7 @@ class BtLink(private val socket: BluetoothSocket, override val description: Stri
 
 /** Sender side: waits for receivers to connect over Bluetooth. */
 class BtAcceptor(
+    private val context: Context,
     private val scope: CoroutineScope,
     private val adapter: BluetoothAdapter,
     private val onLink: (Link) -> Unit,
@@ -61,6 +65,9 @@ class BtAcceptor(
      * stack refuses (off, busy, unsupported).
      */
     fun start() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("BLUETOOTH_CONNECT not granted")
+        }
         val server = adapter.listenUsingRfcommWithServiceRecord(BtProfile.SERVICE_NAME, BtProfile.SERVICE_UUID)
         serverSocket = server
         job = scope.launch(Dispatchers.IO) {
@@ -70,9 +77,10 @@ class BtAcceptor(
                 } catch (e: Exception) {
                     break // stop() closed the server socket, or the stack failed
                 }
+                // The permission may have been revoked meanwhile; then the name is simply unknown.
                 val name = try {
                     socket.remoteDevice.name ?: socket.remoteDevice.address
-                } catch (_: Exception) {
+                } catch (e: SecurityException) {
                     "unknown"
                 }
                 onLink(BtLink(socket, "Bluetooth $name"))
@@ -99,10 +107,13 @@ object BtClient {
      * Blocking; fails within roughly 12 seconds. Throws SecurityException without
      * BLUETOOTH_CONNECT, IOException when the peer is unreachable.
      */
-    fun connect(adapter: BluetoothAdapter, address: String): BtLink {
+    fun connect(context: Context, adapter: BluetoothAdapter, address: String): BtLink {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("BLUETOOTH_CONNECT not granted")
+        }
         val device = adapter.getRemoteDevice(address)
         runCatching { adapter.cancelDiscovery() }
-        val description = "Bluetooth ${try { device.name ?: device.address } catch (_: Exception) { address }}"
+        val description = "Bluetooth ${try { device.name ?: device.address } catch (e: SecurityException) { address }}"
 
         val primary = device.createRfcommSocketToServiceRecord(BtProfile.SERVICE_UUID)
         try {

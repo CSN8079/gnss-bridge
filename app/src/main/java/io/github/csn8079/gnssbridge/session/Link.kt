@@ -2,6 +2,7 @@ package io.github.csn8079.gnssbridge.session
 
 import java.io.BufferedOutputStream
 import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Socket
@@ -18,6 +19,13 @@ interface Link : Closeable {
     val inputStream: InputStream
     val outputStream: OutputStream
     val isConnected: Boolean
+
+    /** Bytes that have arrived and are waiting to be read; 0 when there are none. */
+    fun bytesAvailable(): Int = try {
+        inputStream.available()
+    } catch (_: IOException) {
+        0
+    }
 }
 
 /** A connected TCP socket. */

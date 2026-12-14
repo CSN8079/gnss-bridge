@@ -34,6 +34,7 @@ import io.github.csn8079.gnssbridge.proto.SatInfo
 import io.github.csn8079.gnssbridge.proto.Sats
 import io.github.csn8079.gnssbridge.proto.Status
 import io.github.csn8079.gnssbridge.session.Link
+import io.github.csn8079.gnssbridge.session.PinThrottle
 import io.github.csn8079.gnssbridge.session.SenderSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,8 @@ class SenderService : Service() {
     private val peers = CopyOnWriteArrayList<SenderSession>()
     private val sequences = ConcurrentHashMap<Int, AtomicLong>()
     private val rate = RateMeter(RATE_WINDOW_MS)
+    /** Shared by every session so that wrong pairing codes add up across connections. */
+    private val pinThrottle = PinThrottle(clock = { SystemClock.elapsedRealtime() })
     private val nmeaTail = ArrayDeque<String>()
 
     private var server: SenderServer? = null
@@ -228,10 +231,13 @@ class SenderService : Service() {
         if (btAcceptor != null) return
         try {
             val adapter = checkNotNull(BtProfile.adapter(this)) { "no Bluetooth adapter" }
-            val acceptor = BtAcceptor(scope, adapter, ::handleLink)
+            val acceptor = BtAcceptor(this, scope, adapter, ::handleLink)
             acceptor.start()
             btAcceptor = acceptor
             SenderRuntime.update { it.copy(bluetoothListening = true, bluetoothError = null) }
+        } catch (e: SecurityException) {
+            DiagLog.w(TAG, "Bluetooth server not started: BLUETOOTH_CONNECT not granted")
+            SenderRuntime.update { it.copy(bluetoothListening = false, bluetoothError = getString(R.string.sender_error_bluetooth)) }
         } catch (e: Exception) {
             DiagLog.e(TAG, "Bluetooth server not started", e)
             SenderRuntime.update { it.copy(bluetoothListening = false, bluetoothError = getString(R.string.sender_error_bluetooth)) }
@@ -248,6 +254,7 @@ class SenderService : Service() {
             SenderSession(
                 scope, link, store.senderId, store.senderName, { store.pin }, store, ::onSessionEvent,
                 log = { message -> DiagLog.i("session", message) },
+                throttle = pinThrottle,
             ).run()
         }
     }
@@ -296,6 +303,7 @@ class SenderService : Service() {
         while (scope.isActive) {
             delay(TICK_MS)
             tick++
+            renewWakeLock()
             val enabled = try {
                 locationManager.isLocationEnabled
             } catch (_: Exception) {
@@ -330,6 +338,7 @@ class SenderService : Service() {
                     addresses = NetUtil.serviceAddresses().map { address -> NetUtil.describe(address.address, it.tcpPort) },
                     peers = peerViews(),
                     fixRateHz = rate.rate(now),
+                    pairingPausedForMs = pinThrottle.pausedForMs(),
                 )
             }
             updateNotification()
@@ -395,6 +404,7 @@ class SenderService : Service() {
 
     fun rotatePin() {
         val pin = store.rotatePin()
+        pinThrottle.clear()
         SenderRuntime.update { it.copy(pin = pin) }
         DiagLog.i(TAG, "pairing code changed")
     }
@@ -415,8 +425,10 @@ class SenderService : Service() {
         val text = when {
             !state.locationEnabled -> getString(R.string.notif_sender_location_off)
             state.peers.isEmpty() -> getString(R.string.notif_sender_waiting)
-            state.lastFix == null -> getString(R.string.notif_sender_no_fix, state.peers.size)
-            else -> getString(R.string.notif_sender_streaming, state.peers.size, state.lastFix.accuracyM.toInt())
+            state.lastFix == null -> resources.getQuantityString(R.plurals.notif_sender_no_fix, state.peers.size, state.peers.size)
+            else -> resources.getQuantityString(
+                R.plurals.notif_sender_streaming, state.peers.size, state.peers.size, state.lastFix.accuracyM.toInt(),
+            )
         }
         if (text == lastNotification) return
         lastNotification = text
@@ -455,8 +467,13 @@ class SenderService : Service() {
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GnssBridge:sender").apply {
             setReferenceCounted(false)
-            acquire()
+            acquire(WAKE_LOCK_LEASE_MS)
         }
+    }
+
+    /** The lease is finite so that a lock can never outlive the service for long; the ticker renews it. */
+    private fun renewWakeLock() {
+        wakeLock?.let { if (!it.isHeld) it.acquire(WAKE_LOCK_LEASE_MS) }
     }
 
     private fun releaseWakeLock() {
@@ -470,6 +487,7 @@ class SenderService : Service() {
         const val RATE_WINDOW_MS = 5_000L
         const val NMEA_TAIL = 12
         const val MAX_PEERS = 8
+        const val WAKE_LOCK_LEASE_MS = 10 * 60_000L
 
         /** Fixes older than this are not worth replaying to a newly connected receiver. */
         const val RECENT_FIX_MS = 10_000

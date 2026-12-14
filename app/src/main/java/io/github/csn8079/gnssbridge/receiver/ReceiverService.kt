@@ -293,6 +293,7 @@ class ReceiverService : Service() {
                 preferredTarget = HostPort.parse(prefs.manualTarget, prefs.tcpPort),
                 lastTarget = HostPort.parse(store.lastTarget, prefs.tcpPort),
                 expectedSenderId = presuppliedSender ?: store.lastSenderId.takeIf { it.isNotBlank() },
+                scannedSenderId = presuppliedSender,
                 rejected = rejected,
                 report = { line -> ReceiverRuntime.update { it.copy(progress = line) } },
             )
@@ -307,16 +308,15 @@ class ReceiverService : Service() {
             }
 
             if (candidate == null) {
-                if (rejected.isNotEmpty()) {
-                    // Every reachable candidate refused the handshake; start the cycle afresh.
-                    rejected.clear()
-                    delay(SHORT_RETRY_MS)
-                } else {
+                // Every candidate is either gone or refused the handshake in this cycle: wait a
+                // little, then start the cycle afresh.
+                if (rejected.isEmpty()) {
                     DiagLog.i(TAG, "no sender found, retrying in ${backoffMs / 1000} s")
                     ReceiverRuntime.update { it.copy(error = getString(R.string.receiver_error_not_found)) }
-                    delay(backoffMs)
-                    backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
                 }
+                rejected.clear()
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
                 continue
             }
 
@@ -340,6 +340,13 @@ class ReceiverService : Service() {
                 stopWork("pairing cancelled")
                 mainHandler.post { stopSelf() }
                 return
+            } else if (session.refused) {
+                // The sender itself said no, typically after too many wrong codes. Give it a rest
+                // instead of ringing it twice a second.
+                DiagLog.w(TAG, "the sender refused the session (${lastCloseReason ?: "no reason given"})")
+                ReceiverRuntime.update { it.copy(error = getString(R.string.receiver_error_refused)) }
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
             } else {
                 rejected += candidate.key
             }
@@ -571,8 +578,7 @@ class ReceiverService : Service() {
         const val MAX_EXTRAPOLATE_MS = 700L
         const val RATE_WINDOW_MS = 5_000L
         const val INITIAL_BACKOFF_MS = 1_000L
-        const val MAX_BACKOFF_MS = 15_000L
-        const val SHORT_RETRY_MS = 500L
+        const val MAX_BACKOFF_MS = 10_000L
         const val RETRY_REGISTER_MS = 5_000L
         const val PIN_TIMEOUT_MS = 10 * 60_000L
         const val NETWORK_FALLBACK_MS = 4_000L

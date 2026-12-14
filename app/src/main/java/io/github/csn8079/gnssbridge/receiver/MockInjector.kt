@@ -153,8 +153,8 @@ class MockInjector(private val context: Context) {
     }
 
     private fun buildLocation(provider: String, fix: Fix, utcMs: Long, elapsedNs: Long): Location {
+        // No reset() here: it would also clear the provider name this Location was created with.
         val location = Location(provider)
-        location.reset()
         location.latitude = fix.latitude
         location.longitude = fix.longitude
         location.accuracy = fix.accuracyM.takeIf { it > 0f } ?: DEFAULT_ACCURACY_M

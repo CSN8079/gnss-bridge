@@ -43,6 +43,9 @@ import java.security.GeneralSecurityException
  *    | -- CONFIRM ------------------------>  |
  *    | <==== encrypted location stream ===== |
  * ```
+ *
+ * A newcomer is turned away with REJECT(BUSY) while [throttle] is pausing new pairings
+ * because someone has been guessing codes; receivers that already hold a token are not.
  */
 class SenderSession(
     scope: CoroutineScope,
@@ -54,6 +57,7 @@ class SenderSession(
     private val onEvent: (Event) -> Unit,
     log: (String) -> Unit = {},
     idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS,
+    private val throttle: PinThrottle? = null,
 ) : WireSession(scope, link, log, idleTimeoutMs) {
 
     sealed interface Event {
@@ -168,9 +172,24 @@ class SenderSession(
             return awaitConfirm()
         }
 
+        val pauseMs = throttle?.pausedForMs() ?: 0L
+        if (pauseMs > 0L) {
+            log("${link.description}: pairing of ${hello.deviceName} refused, new pairings are paused for ${pauseMs / 1000} s")
+            writeRaw(sealNow(MsgType.REJECT, Reject(RejectReason.BUSY, "").encode()))
+            delay(REJECT_LINGER_MS)
+            return "pairing paused"
+        }
+
         var attempt = 0
         while (true) {
             val frame = readEncrypted()
+            // While its user is typing, the receiver keeps the link alive with pings (see
+            // ReceiverSession.askForPin), so the usual idle watchdog stays in force here and
+            // an abandoned prompt does not tie up a slot for long.
+            if (frame.messageType == MsgType.PING) {
+                writeRaw(sealNow(MsgType.PONG, Pong(Ping.decode(ByteReader(frame.payload)).nonce).encode()))
+                continue
+            }
             if (frame.messageType != MsgType.AUTH) return "expected AUTH"
             val auth = try {
                 Auth.decode(ByteReader(frame.payload))
@@ -179,6 +198,7 @@ class SenderSession(
             }
             if (Crypto.constantTimeEquals(auth.pinProof, Handshake.pinProof(shared, pin()))) {
                 val newToken = Crypto.randomToken()
+                throttle?.clear()
                 tokens.putReceiver(hello.deviceId, newToken, hello.deviceName)
                 writeRaw(sealNow(MsgType.WELCOME, Welcome(senderId, senderName, newToken, null).encode()))
                 paired = true
@@ -187,6 +207,10 @@ class SenderSession(
             }
             attempt++
             log("${link.description}: wrong PIN from ${hello.deviceName} (attempt $attempt)")
+            val causedPauseMs = throttle?.wrongCode() ?: 0L
+            if (causedPauseMs > 0L) {
+                log("${link.description}: too many wrong codes, new pairings are paused for ${causedPauseMs / 1000} s")
+            }
             if (attempt >= MAX_PIN_ATTEMPTS) {
                 writeRaw(sealNow(MsgType.REJECT, Reject(RejectReason.TOO_MANY_ATTEMPTS, "").encode()))
                 delay(REJECT_LINGER_MS)

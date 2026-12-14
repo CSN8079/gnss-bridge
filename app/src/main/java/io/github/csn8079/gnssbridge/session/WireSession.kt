@@ -29,7 +29,7 @@ abstract class WireSession(
     protected val scope: CoroutineScope,
     protected val link: Link,
     protected val log: (String) -> Unit,
-    /** Silence longer than this ends the session (the PIN prompt suspends the check). */
+    /** Silence longer than this ends the session. */
     idleTimeoutMs: Long = IDLE_TIMEOUT_MS,
 ) {
     protected val reader: FrameReader = FrameReader(link.inputStream)
@@ -47,9 +47,6 @@ abstract class WireSession(
 
     @Volatile
     private var lastActivityMs = nowMs()
-
-    @Volatile
-    protected var watchdogPaused: Boolean = false
 
     /** How long the peer may stay silent before the watchdog drops the session. */
     @Volatile
@@ -106,6 +103,19 @@ abstract class WireSession(
         return secure.open(frame)
     }
 
+    /**
+     * Waits up to [timeoutMs] for the peer to put something on the wire, without consuming it.
+     * Returns false when nothing arrived in time.
+     */
+    protected fun awaitInput(timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (link.bytesAvailable() == 0) {
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(10)
+        }
+        return true
+    }
+
     /** Seals a handshake frame for immediate writing. */
     protected fun sealNow(type: Int, payload: ByteArray): ByteArray {
         val sealed = checkNotNull(channel) { "keys not negotiated yet" }.seal(type, payload)
@@ -131,7 +141,7 @@ abstract class WireSession(
         while (isActive) {
             delay(WATCHDOG_PERIOD_MS)
             if (closed) break
-            if (!watchdogPaused && nowMs() - lastActivityMs > idleTimeoutMs) {
+            if (nowMs() - lastActivityMs > idleTimeoutMs) {
                 log("${link.description}: peer silent for ${idleTimeoutMs / 1000} s")
                 close()
                 break

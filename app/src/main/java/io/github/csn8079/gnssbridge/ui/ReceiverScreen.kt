@@ -1,7 +1,7 @@
 package io.github.csn8079.gnssbridge.ui
 
 import android.Manifest
-import android.bluetooth.BluetoothDevice
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.ScanContract
@@ -339,11 +340,19 @@ private fun ReceiverPairedCard(state: ReceiverState) {
 @Composable
 private fun BluetoothPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val context = LocalContext.current
-    val devices: List<BluetoothDevice> = remember {
-        try {
-            BtProfile.adapter(context)?.bondedDevices?.sortedBy { it.name ?: it.address } ?: emptyList()
-        } catch (_: Exception) {
+    // Name and address of every bonded device; empty without the Bluetooth permission.
+    val devices: List<Pair<String, String>> = remember {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             emptyList()
+        } else {
+            try {
+                BtProfile.adapter(context)?.bondedDevices
+                    ?.sortedBy { it.name ?: it.address }
+                    ?.map { (it.name ?: it.address) to it.address }
+                    ?: emptyList()
+            } catch (e: SecurityException) {
+                emptyList()
+            }
         }
     }
     AlertDialog(
@@ -357,15 +366,15 @@ private fun BluetoothPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Uni
                 }
             } else {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (device in devices) {
+                    for ((name, address) in devices) {
                         TextButton(
-                            onClick = { onPick(device.address) },
+                            onClick = { onPick(address) },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(device.name ?: device.address, style = MaterialTheme.typography.bodyLarge)
+                                Text(name, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    device.address,
+                                    address,
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
