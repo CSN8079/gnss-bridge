@@ -415,6 +415,42 @@ class SessionTest {
         }
     }
 
+    /**
+     * The receiver's ticker measures the round trip once a second, pairing or not. While the
+     * prompt is up nothing may be queued: the frames would take numbers ahead of the pairing
+     * reply, which the phone, accepting numbers strictly in order, would then refuse.
+     */
+    @Test
+    fun nothingIsSentWhileThePairingPromptIsOpen() {
+        runBlocking {
+            loops += Loopback()
+            val h = Harness()
+            val senderJob = h.startSender()
+            lateinit var session: ReceiverSession
+            val receiver = h.startReceiver(requestPin = {
+                repeat(3) {
+                    delay(100)
+                    assertFalse("a session still pairing must not queue frames", session.ping())
+                }
+                PIN
+            })
+            session = receiver.session
+
+            withTimeout(TIMEOUT) { receiver.listener.up.await() }
+            assertTrue(receiver.session.established)
+            assertTrue(receiver.session.paired)
+            val sender = awaitUntil { h.senderSessions.firstOrNull() }
+            assertTrue(sender.established)
+            assertNotNull(h.receiverTokens.senderToken(SENDER_ID))
+
+            // Measuring the round trip is what the ping is for, once the session can carry it.
+            assertTrue(receiver.session.ping())
+            awaitUntil { receiver.session.rttMs.takeIf { it >= 0 } }
+            receiver.session.signOff("done")
+            withTimeout(TIMEOUT) { receiver.listener.down.await(); senderJob.await() }
+        }
+    }
+
     @Test
     fun anAbandonedPromptDoesNotTieUpTheSender() {
         runBlocking {

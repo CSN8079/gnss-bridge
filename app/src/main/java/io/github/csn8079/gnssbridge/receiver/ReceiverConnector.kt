@@ -10,7 +10,6 @@ import io.github.csn8079.gnssbridge.net.BtClient
 import io.github.csn8079.gnssbridge.net.BtProfile
 import io.github.csn8079.gnssbridge.net.NetUtil
 import io.github.csn8079.gnssbridge.platform.DiagLog
-import io.github.csn8079.gnssbridge.platform.Perms
 import io.github.csn8079.gnssbridge.proto.Discovery
 import io.github.csn8079.gnssbridge.session.Link
 import io.github.csn8079.gnssbridge.session.ReceiverSession
@@ -31,13 +30,15 @@ import java.net.SocketTimeoutException
 /**
  * Finds the phone and opens a connection to it.
  *
- * Candidates, best first:
- * 1. an address the user provided (typed in or scanned from the phone's QR code);
+ * "Auto" candidates, best first:
+ * 1. an address the user scanned from the phone's QR code;
  * 2. the address that worked last time;
- * 3. the default gateway of every Wi-Fi/Ethernet/Bluetooth-PAN network, which is the phone
- *    itself when the tablet sits on its hotspot or uses Bluetooth tethering;
- * 4. senders that answer a UDP discovery broadcast (shared Wi-Fi);
- * 5. the bonded Bluetooth device.
+ * 3. the default gateway of every Wi-Fi/Ethernet network, which is the phone itself when the
+ *    tablet sits on its hotspot;
+ * 4. senders that answer a UDP discovery broadcast (shared Wi-Fi).
+ *
+ * "Manual address" tries only what the user typed, and "Bluetooth" dials only the bonded phone
+ * the user picked.
  *
  * Sockets are pinned to the network a candidate was learned from, so that a tablet with its
  * own mobile data still reaches the phone's hotspot even when that network is not the default.
@@ -120,13 +121,17 @@ class ReceiverConnector(
             }
         }
 
-        if (prefs.connectMode != ConnectMode.MANUAL && prefs.bluetoothAddress.isNotBlank() && Perms.hasBluetooth(context)) {
+        // Bluetooth is its own mode rather than a fallback: a dial to a phone whose channel is off
+        // takes its time to fail, which would slow every search of a tablet that only wants Wi-Fi.
+        if (prefs.connectMode == ConnectMode.BLUETOOTH && prefs.bluetoothAddress.isNotBlank()) {
             request.report("bluetooth")
             try {
                 val adapter = BtProfile.adapter(context) ?: return@withContext null
                 val link = BtClient.connect(context, adapter, prefs.bluetoothAddress)
                 val target = Target(prefs.bluetoothAddress, port, null, link.description, trusted = true)
                 return@withContext candidate(link, target, request)
+            } catch (e: SecurityException) {
+                DiagLog.w(TAG, "Bluetooth connection to ${prefs.bluetoothAddress} refused: no nearby devices permission")
             } catch (e: Exception) {
                 DiagLog.w(TAG, "Bluetooth connection to ${prefs.bluetoothAddress} failed: $e")
             }
@@ -225,6 +230,9 @@ class ReceiverConnector(
     private fun openDiscoverySockets(networks: List<Network>): List<Pair<DatagramSocket, Network?>> {
         val sockets = ArrayList<Pair<DatagramSocket, Network?>>()
         for (network in networks) {
+            // A network that refused binding once refuses it every cycle; saying so every time
+            // would drown the log, which has more useful things to say about a stream that stops.
+            if (network.networkHandle in UNBINDABLE) continue
             try {
                 val socket = DatagramSocket(null)
                 socket.broadcast = true
@@ -233,7 +241,8 @@ class ReceiverConnector(
                 network.bindSocket(socket)
                 sockets += socket to network
             } catch (e: IOException) {
-                DiagLog.w(TAG, "cannot bind a discovery socket to network $network: $e")
+                UNBINDABLE += network.networkHandle
+                DiagLog.w(TAG, "cannot bind a discovery socket to network ${network.networkHandle}: $e")
             }
         }
         if (sockets.isEmpty()) {
@@ -263,5 +272,8 @@ class ReceiverConnector(
         const val DISCOVERY_TIMEOUT_MS = 1_200L
         const val POLL_MS = 150
         const val MAX_DISCOVERED = 8
+
+        /** Networks that refused a socket binding, shared because a connector lives for one cycle. */
+        val UNBINDABLE = HashSet<Long>()
     }
 }

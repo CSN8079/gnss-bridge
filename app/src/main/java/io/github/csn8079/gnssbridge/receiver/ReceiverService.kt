@@ -1,10 +1,14 @@
 package io.github.csn8079.gnssbridge.receiver
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +17,7 @@ import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import io.github.csn8079.gnssbridge.R
 import io.github.csn8079.gnssbridge.data.AppSettings
+import io.github.csn8079.gnssbridge.data.ConnectMode
 import io.github.csn8079.gnssbridge.data.FixView
 import io.github.csn8079.gnssbridge.data.HostPort
 import io.github.csn8079.gnssbridge.data.PairingUri
@@ -22,6 +27,7 @@ import io.github.csn8079.gnssbridge.data.RateMeter
 import io.github.csn8079.gnssbridge.platform.Actions
 import io.github.csn8079.gnssbridge.platform.DiagLog
 import io.github.csn8079.gnssbridge.platform.DeviceInfo
+import io.github.csn8079.gnssbridge.platform.KeepAwake
 import io.github.csn8079.gnssbridge.platform.Notifications
 import io.github.csn8079.gnssbridge.platform.Perms
 import io.github.csn8079.gnssbridge.proto.Fix
@@ -67,6 +73,14 @@ class ReceiverService : Service() {
     private var smoothing: Job? = null
     private var nmeaSocket: DatagramSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+
+    /** The wake lock and the Wi-Fi lock, leased; see [KeepAwake]. */
+    private val keepAwake = KeepAwake(this, "receiver")
+
+    /** Reports the device changing networks, the usual reason a stream from the phone stops. */
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var currentNetwork: String? = null
+    private var lastTickAtMs = 0L
     private var lastNotification: String? = null
     private var startedAtMs = 0L
     private var reconnects = 0L
@@ -174,7 +188,9 @@ class ReceiverService : Service() {
             lastCloseReason = reason
             if (session.established) {
                 val why = session.peerByeReason?.takeIf { it.isNotBlank() } ?: reason ?: "link closed"
-                DiagLog.i(TAG, "disconnected from ${session.senderName} ($why)")
+                // Where the stream stopped says why: with the screen off the radios doze, and a
+                // tablet that left the phone's hotspot cannot reach it again until it is back.
+                DiagLog.i(TAG, "disconnected from ${session.senderName} ($why); ${DeviceInfo.surroundings(this@ReceiverService)}")
             } else {
                 DiagLog.w(TAG, "session with $currentKey did not establish: ${reason ?: "closed"}")
             }
@@ -269,6 +285,8 @@ class ReceiverService : Service() {
         rate.reset()
         pinDismissed = false
         acquireMulticastLock()
+        if (AppSettings.state.value.receiverKeepAwake) keepAwake.acquire(KEEP_AWAKE_LEASE_MS)
+        watchNetwork()
         ReceiverRuntime.update {
             it.copy(
                 running = true,
@@ -292,7 +310,9 @@ class ReceiverService : Service() {
         val rejected = LinkedHashSet<String>()
         while (scope.isActive) {
             val prefs = AppSettings.state.value
-            ReceiverRuntime.update { it.copy(phase = ReceiverPhase.CONNECTING, error = null, progress = null) }
+            // A failure from the last cycle stays on screen until something answers: clearing it
+            // here would make the advice blink with every retry.
+            ReceiverRuntime.update { it.copy(phase = ReceiverPhase.CONNECTING, progress = null) }
             updateNotification()
             val request = ReceiverConnector.Request(
                 prefs = prefs,
@@ -318,7 +338,10 @@ class ReceiverService : Service() {
                 // little, then start the cycle afresh.
                 if (rejected.isEmpty()) {
                     DiagLog.i(TAG, "no sender found, retrying in ${backoffMs / 1000} s")
-                    ReceiverRuntime.update { it.copy(error = getString(R.string.receiver_error_not_found)) }
+                    // The advice that follows from this differs by transport, so the text does too.
+                    ReceiverRuntime.update {
+                        it.copy(error = getString(if (prefs.connectMode == ConnectMode.BLUETOOTH) R.string.receiver_error_bluetooth else R.string.receiver_error_not_found))
+                    }
                 }
                 rejected.clear()
                 delay(backoffMs)
@@ -330,6 +353,7 @@ class ReceiverService : Service() {
             current = session
             currentKey = candidate.key
             presuppliedSender = null
+            ReceiverRuntime.update { it.copy(error = null) }
             try {
                 session.run()
             } finally {
@@ -399,6 +423,14 @@ class ReceiverService : Service() {
         while (scope.isActive) {
             delay(TICK_MS)
             val now = SystemClock.elapsedRealtime()
+            // A tick this late means the process was not running in between: frozen by the system,
+            // or the device asleep. During that time no ping went out, which is worth knowing when
+            // the phone then reports silence.
+            if (lastTickAtMs != 0L && now - lastTickAtMs > TICK_MS * STALL_TICKS) {
+                DiagLog.w(TAG, "process stood still for ${(now - lastTickAtMs) / 1000} s; ${DeviceInfo.surroundings(this)}")
+            }
+            lastTickAtMs = now
+            if (AppSettings.state.value.receiverKeepAwake) keepAwake.renew(KEEP_AWAKE_LEASE_MS)
             val prefs = AppSettings.state.value
             val before = ReceiverRuntime.state.value
             val stale = before.phase == ReceiverPhase.CONNECTED && before.lastFixAtMs != 0L && now - before.lastFixAtMs > prefs.staleAfterMs
@@ -418,10 +450,14 @@ class ReceiverService : Service() {
         }
     }
 
+    /** Emits estimates between two measured fixes; the rate is read each round so that a change applies at once. */
     private fun smoothingTicker(): Job = scope.launch {
         while (scope.isActive) {
-            delay(SMOOTH_TICK_MS)
-            if (!AppSettings.state.value.smoothing) continue
+            val prefs = AppSettings.state.value
+            val rate = prefs.smoothingRateHz.takeIf { prefs.smoothing && it > 0 }
+            // While smoothing is off the loop only polls for the switch being turned on.
+            delay(if (rate == null) SMOOTH_POLL_MS else 1_000L / rate)
+            if (rate == null) continue
             val estimate = smoother.predict(SystemClock.elapsedRealtime()) ?: continue
             injector.inject(estimate, 0L)
         }
@@ -429,9 +465,14 @@ class ReceiverService : Service() {
 
     private fun ensureMockProviders() {
         lastRegisterAttemptMs = SystemClock.elapsedRealtime()
+        val wasReady = injector.isReady
         val ok = injector.ensureProviders()
-        if (ok) DiagLog.i(TAG, "mock providers active: ${injector.providers().filter { it.registered }.joinToString { it.name }}")
-        else DiagLog.w(TAG, "mock providers unavailable: ${injector.lastError}")
+        // Registering is idempotent, so returning to the app changes nothing; say it once, while
+        // a refusal is worth every line, as the ticker keeps retrying it.
+        if (!ok || !wasReady) {
+            if (ok) DiagLog.i(TAG, "mock providers active: ${injector.providers().filter { it.registered }.joinToString { it.name }}")
+            else DiagLog.w(TAG, "mock providers unavailable: ${injector.lastError}")
+        }
         publishMockStatus()
     }
 
@@ -444,6 +485,7 @@ class ReceiverService : Service() {
     /** Re-reads the preferences; called when the user edits settings or returns to the app. */
     private fun applySettings() {
         ensureMockProviders()
+        if (AppSettings.state.value.receiverKeepAwake) keepAwake.acquire(KEEP_AWAKE_LEASE_MS) else keepAwake.release()
         ReceiverRuntime.update { it.copy(pairedSenders = store.senders()) }
     }
 
@@ -484,8 +526,7 @@ class ReceiverService : Service() {
 
     /** Removes a phone's token so that it has to show the pairing code again. */
     fun forgetSender(senderId: String) {
-        store.removeSender(senderId)
-        if (store.lastSenderId == senderId) store.lastSenderId = ""
+        ReceiverRuntime.forget(store, senderId)
         ReceiverRuntime.update { it.copy(pairedSenders = store.senders()) }
     }
 
@@ -524,6 +565,9 @@ class ReceiverService : Service() {
         }
         current = null
         releaseMulticastLock()
+        keepAwake.release()
+        unwatchNetwork()
+        lastTickAtMs = 0L
         nmeaSocket?.let { runCatching { it.close() } }
         nmeaSocket = null
         injector.release()
@@ -540,6 +584,10 @@ class ReceiverService : Service() {
         DiagLog.i(TAG, "receiver stopped ($reason)")
     }
 
+    /**
+     * Refreshes the status text, and puts the notification back when it was cleared: the status
+     * is the only sign outside the app that the receiver is running, so it stays up.
+     */
     private fun updateNotification() {
         val state = ReceiverRuntime.state.value
         val text = when (state.phase) {
@@ -554,10 +602,45 @@ class ReceiverService : Service() {
                 getString(R.string.notif_receiver_active, state.senderName)
             }
         }
-        if (text == lastNotification) return
+        // Null means the user switched notifications off; bringing it back would be futile.
+        val cleared = Notifications.isShown(this, Notifications.ID_RECEIVER) == false
+        if (text == lastNotification && !cleared) return
+        if (cleared) DiagLog.i(TAG, "status notification was cleared; showing it again")
         lastNotification = text
-        getSystemService(android.app.NotificationManager::class.java)
+        getSystemService(NotificationManager::class.java)
             ?.notify(Notifications.ID_RECEIVER, Notifications.receiver(this, text))
+    }
+
+    /** Logs when this device changes networks, which is the usual reason the phone stops answering. */
+    private fun watchNetwork() {
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                val name = DeviceInfo.describeNetwork(capabilities)
+                if (name != currentNetwork) {
+                    DiagLog.i("network", "this device is now on $name")
+                    currentNetwork = name
+                }
+            }
+
+            override fun onLost(network: Network) {
+                DiagLog.w("network", "this device lost its network (${currentNetwork ?: "?"})")
+            }
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (e: Exception) {
+            DiagLog.w(TAG, "cannot watch the network: $e")
+        }
+    }
+
+    private fun unwatchNetwork() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        currentNetwork = null
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
     }
 
     private fun acquireMulticastLock() {
@@ -582,13 +665,25 @@ class ReceiverService : Service() {
     private companion object {
         const val TAG = "receiver"
         const val TICK_MS = 1_000L
-        const val SMOOTH_TICK_MS = 200L
-        const val MAX_EXTRAPOLATE_MS = 700L
+        const val SMOOTH_POLL_MS = 500L
+
+        /**
+         * How far past a fix its course is extended. Just under the one second most phones put
+         * between fixes, so that the stream has no gap; beyond that a late fix is left to speak
+         * for itself instead of the estimate running ahead of the road.
+         */
+        const val MAX_EXTRAPOLATE_MS = 900L
         const val RATE_WINDOW_MS = 5_000L
         const val INITIAL_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 10_000L
         const val RETRY_REGISTER_MS = 5_000L
         const val PIN_TIMEOUT_MS = 10 * 60_000L
+
+        /** Wake and Wi-Fi locks are leased so that a vanished service cannot hold them for ever. */
+        const val KEEP_AWAKE_LEASE_MS = 10 * 60_000L
+
+        /** Ticks the loop may be late by before that is taken as a sign the process was frozen. */
+        const val STALL_TICKS = 4
         const val NETWORK_FALLBACK_MS = 4_000L
         const val NMEA_TAIL = 12
         const val DEFAULT_NMEA_PORT = 10110

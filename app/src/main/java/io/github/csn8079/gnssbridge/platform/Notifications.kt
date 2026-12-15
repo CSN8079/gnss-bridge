@@ -41,6 +41,21 @@ object Notifications {
     fun receiver(context: Context, text: String): Notification =
         build(context, ID_RECEIVER, context.getString(R.string.notif_receiver_title), text, ReceiverService::class.java)
 
+    /**
+     * Whether the status notification [id] is on screen. Null when the system will not show it
+     * anyway, because the user switched notifications off for the app or for its channel.
+     *
+     * The roles' services ask this every tick: some systems let the user clear even an ongoing
+     * notification, or clear it for them, and the notification is the only sign outside the app
+     * that a role is running.
+     */
+    fun isShown(context: Context, id: Int): Boolean? {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+        if (!manager.areNotificationsEnabled()) return null
+        if (manager.getNotificationChannel(CHANNEL_SERVICE)?.importance == NotificationManager.IMPORTANCE_NONE) return null
+        return manager.activeNotifications.any { it.id == id }
+    }
+
     private fun build(context: Context, id: Int, title: String, text: String, service: Class<*>): Notification {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val open = PendingIntent.getActivity(

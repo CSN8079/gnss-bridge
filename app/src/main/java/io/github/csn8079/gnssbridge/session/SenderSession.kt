@@ -78,10 +78,6 @@ class SenderSession(
         private set
 
     @Volatile
-    var established: Boolean = false
-        private set
-
-    @Volatile
     var rttMs: Long = -1
         private set
 

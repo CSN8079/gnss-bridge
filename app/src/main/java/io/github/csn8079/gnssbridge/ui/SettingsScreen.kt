@@ -1,6 +1,5 @@
 package io.github.csn8079.gnssbridge.ui
 
-import android.Manifest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,20 +29,19 @@ import io.github.csn8079.gnssbridge.data.AppSettings
 import io.github.csn8079.gnssbridge.data.HostPort
 import io.github.csn8079.gnssbridge.data.Prefs
 import io.github.csn8079.gnssbridge.platform.DeviceInfo
-import io.github.csn8079.gnssbridge.platform.Perms
+import io.github.csn8079.gnssbridge.receiver.ReceiverRuntime
 import io.github.csn8079.gnssbridge.sender.SenderRuntime
 
 /** Everything the user can tune, grouped by role. */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(reselections: Int = 0) {
     val context = LocalContext.current
     val prefs by AppSettings.state.collectAsStateWithLifecycle()
     val sender by SenderRuntime.state.collectAsStateWithLifecycle()
-    val permissions = rememberPermissionSnapshot()
-    val requestPermissions = rememberPermissionRequester()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = rememberTabListState(reselections),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -79,15 +77,7 @@ fun SettingsScreen() {
                         SenderRuntime.refresh(context)
                     },
                 )
-                SettingSwitch(
-                    title = stringResource(R.string.setting_bluetooth_channel),
-                    summary = stringResource(R.string.setting_bluetooth_channel_summary),
-                    checked = prefs.senderBluetooth,
-                    onCheckedChange = { on ->
-                        AppSettings.update { it.copy(senderBluetooth = on) }
-                        SenderRuntime.refresh(context)
-                    },
-                )
+                BluetoothChannelSwitch(showStatus = false)
                 SettingSwitch(
                     title = stringResource(R.string.setting_keep_awake),
                     summary = stringResource(R.string.setting_keep_awake_summary),
@@ -105,11 +95,7 @@ fun SettingsScreen() {
                 )
                 // Android 14+ only lets a service that starts in the background use location that is
                 // allowed "all the time"; the switch alone then only raises a notification after boot.
-                if (prefs.senderAutostart && permissions.fineLocation && !Perms.hasBackgroundLocation(context)) {
-                    HintLine(stringResource(R.string.setting_autostart_background), stringResource(R.string.action_allow)) {
-                        requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-                    }
-                }
+                if (prefs.senderAutostart) AlwaysAllowLocationHint()
             }
         }
 
@@ -121,12 +107,30 @@ fun SettingsScreen() {
                     checked = prefs.smoothing,
                     onCheckedChange = { on -> AppSettings.update { it.copy(smoothing = on) } },
                 )
+                if (prefs.smoothing) {
+                    SettingChoice(
+                        title = stringResource(R.string.setting_smoothing_rate),
+                        summary = stringResource(R.string.setting_smoothing_rate_summary),
+                        options = Prefs.SMOOTHING_RATES.map { it to stringResource(R.string.value_hz, it.toString()) },
+                        selected = prefs.smoothingRateHz,
+                        onSelect = { hz -> AppSettings.update { it.copy(smoothingRateHz = hz) } },
+                    )
+                }
                 SettingChoice(
                     title = stringResource(R.string.setting_stale),
                     summary = stringResource(R.string.setting_stale_summary),
                     options = Prefs.STALE_CHOICES.map { it to stringResource(R.string.value_seconds_int, (it / 1000).toInt()) },
                     selected = prefs.staleAfterMs,
                     onSelect = { ms -> AppSettings.update { it.copy(staleAfterMs = ms) } },
+                )
+                SettingSwitch(
+                    title = stringResource(R.string.setting_keep_awake_receiver),
+                    summary = stringResource(R.string.setting_keep_awake_receiver_summary),
+                    checked = prefs.receiverKeepAwake,
+                    onCheckedChange = { on ->
+                        AppSettings.update { it.copy(receiverKeepAwake = on) }
+                        ReceiverRuntime.refresh(context)
+                    },
                 )
                 SettingSwitch(
                     title = stringResource(R.string.setting_nmea_output),
@@ -208,7 +212,9 @@ private fun PortField(prefs: Prefs, senderRunning: Boolean) {
 private fun AboutCard() {
     val context = LocalContext.current
     SectionCard(title = stringResource(R.string.settings_section_about)) {
-        ValueRow(stringResource(R.string.label_version), BuildConfig.VERSION_NAME, stringResource(R.string.label_device), DeviceInfo.model)
+        // One under the other: model names can be long, and side by side they get cut off on phones.
+        LabeledValue(stringResource(R.string.label_version), BuildConfig.VERSION_NAME, Modifier.fillMaxWidth())
+        LabeledValue(stringResource(R.string.label_device), DeviceInfo.model, Modifier.fillMaxWidth())
         Text(stringResource(R.string.about_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { SystemScreens.openAppDetails(context) }) { Text(stringResource(R.string.action_app_details)) }

@@ -3,12 +3,13 @@ package io.github.csn8079.gnssbridge.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -18,7 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -233,7 +235,11 @@ fun SettingSwitch(
     }
 }
 
-/** A row of chips for a small set of choices. */
+/**
+ * A row of chips for a small set of choices. It wraps rather than scrolls: a chip hidden past the
+ * edge of a phone screen, as the two-second interval was, looks like a choice that does not exist.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> SettingChoice(
     title: String,
@@ -248,12 +254,26 @@ fun <T> SettingChoice(
         if (summary != null) {
             Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((value, label) in options) {
                 FilterChip(selected = value == selected, onClick = { onSelect(value) }, label = { Text(label) })
             }
         }
     }
+}
+
+/**
+ * The list state of a page, scrolling back to its top whenever the page's tab is chosen again.
+ * [reselections] counts taps on that tab while the page was already showing, so that choosing
+ * the current tab never looks like a dead button.
+ */
+@Composable
+fun rememberTabListState(reselections: Int): LazyListState {
+    val state = rememberLazyListState()
+    LaunchedEffect(reselections) {
+        if (reselections > 0) state.animateScrollToItem(0)
+    }
+    return state
 }
 
 /** Title and one-line description at the top of each tab. */

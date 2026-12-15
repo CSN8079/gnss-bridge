@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * Writes go through a bounded queue so that a slow peer never blocks the location thread;
  * when the queue overflows the oldest frame is dropped, which for a live position stream is
- * exactly the right frame to lose.
+ * exactly the right frame to lose. The queue only opens once the handshake is over, see
+ * [sendEncrypted]; handshake frames are written at once instead.
  */
 abstract class WireSession(
     protected val scope: CoroutineScope,
@@ -32,6 +33,14 @@ abstract class WireSession(
     /** Silence longer than this ends the session. */
     idleTimeoutMs: Long = IDLE_TIMEOUT_MS,
 ) {
+    /**
+     * True once the handshake succeeded. Until then the peer is in the middle of a strict
+     * exchange of frames and anything else sent to it would be taken for a violation.
+     */
+    @Volatile
+    var established: Boolean = false
+        protected set
+
     protected val reader: FrameReader = FrameReader(link.inputStream)
     protected var channel: SecureChannel? = null
 
@@ -83,10 +92,17 @@ abstract class WireSession(
         }
     }
 
-    /** Seals and queues a frame under one lock so that GCM counters follow transmission order. */
+    /**
+     * Seals and queues a frame under one lock so that GCM counters follow transmission order.
+     *
+     * Frames are numbered as they are sealed, and the peer accepts them in exactly that order.
+     * A frame queued during the handshake would therefore be sent only after the handshake
+     * frames written at once, which carry later numbers: the peer would fail to authenticate
+     * those and drop the session. So nothing is queued before [established].
+     */
     protected fun sendEncrypted(type: Int, payload: ByteArray): Boolean {
         val secure = channel ?: return false
-        if (closed) return false
+        if (closed || !established) return false
         synchronized(sendLock) {
             val sealed = secure.seal(type, payload)
             val queued = outbox.trySend(FrameCodec.encode(sealed.type, sealed.payload)).isSuccess

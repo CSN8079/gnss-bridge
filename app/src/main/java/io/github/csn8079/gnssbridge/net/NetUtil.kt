@@ -28,14 +28,16 @@ object NetUtil {
     /**
      * Networks a socket can be pinned to: everything except cellular and VPN, so that a phone's
      * hotspot, a shared Wi-Fi or Bluetooth PAN is always eligible even when it is not the
-     * default network (for instance on a 5G tablet whose Wi-Fi has no internet).
+     * default network (for instance on a 5G tablet whose Wi-Fi has no internet). Networks the
+     * system keeps for other apps (restricted ones) are left out: binding to those is refused.
      */
     // getAllNetworks is deprecated in favour of callbacks, which do not give a synchronous snapshot.
     @Suppress("DEPRECATION")
     fun localNetworks(connectivityManager: ConnectivityManager): List<Network> = try {
         connectivityManager.allNetworks.filter { network ->
             val caps = connectivityManager.getNetworkCapabilities(network) ?: return@filter false
-            !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         }
     } catch (_: Exception) {
         emptyList()

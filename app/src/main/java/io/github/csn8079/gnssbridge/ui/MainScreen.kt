@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -53,6 +54,8 @@ fun MainScreen() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val receiver by ReceiverRuntime.state.collectAsStateWithLifecycle()
+    // Choosing the tab that is already showing scrolls that page back to its top.
+    val reselections = remember { mutableStateMapOf<String, Int>() }
 
     Scaffold(
         bottomBar = {
@@ -61,10 +64,14 @@ fun MainScreen() {
                     NavigationBarItem(
                         selected = currentRoute == destination.route,
                         onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
+                            if (currentRoute == destination.route) {
+                                reselections[destination.route] = (reselections[destination.route] ?: 0) + 1
+                            } else {
+                                navController.navigate(destination.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
                         },
                         icon = { Icon(destination.icon, contentDescription = null) },
@@ -82,11 +89,11 @@ fun MainScreen() {
                 startDestination = Destination.HOME.route,
                 modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH).fillMaxHeight(),
             ) {
-                composable(Destination.HOME.route) { HomeScreen(onOpen = navController::navigate) }
-                composable(Destination.SENDER.route) { SenderScreen() }
-                composable(Destination.RECEIVER.route) { ReceiverScreen() }
-                composable(Destination.SETTINGS.route) { SettingsScreen() }
-                composable(Destination.DIAGNOSTICS.route) { DiagnosticsScreen() }
+                composable(Destination.HOME.route) { HomeScreen(onOpen = navController::navigate, reselections = reselections[Destination.HOME.route] ?: 0) }
+                composable(Destination.SENDER.route) { SenderScreen(reselections = reselections[Destination.SENDER.route] ?: 0) }
+                composable(Destination.RECEIVER.route) { ReceiverScreen(reselections = reselections[Destination.RECEIVER.route] ?: 0) }
+                composable(Destination.SETTINGS.route) { SettingsScreen(reselections = reselections[Destination.SETTINGS.route] ?: 0) }
+                composable(Destination.DIAGNOSTICS.route) { DiagnosticsScreen(reselections = reselections[Destination.DIAGNOSTICS.route] ?: 0) }
             }
         }
     }

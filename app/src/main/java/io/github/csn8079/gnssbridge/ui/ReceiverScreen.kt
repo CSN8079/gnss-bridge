@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,7 +53,7 @@ import io.github.csn8079.gnssbridge.session.TokenStore
 
 /** Tablet role: find the phone and publish its position to every app on this device. */
 @Composable
-fun ReceiverScreen() {
+fun ReceiverScreen(reselections: Int = 0) {
     val context = LocalContext.current
     val state by ReceiverRuntime.state.collectAsStateWithLifecycle()
     val prefs by AppSettings.state.collectAsStateWithLifecycle()
@@ -79,6 +78,7 @@ fun ReceiverScreen() {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = rememberTabListState(reselections),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -91,8 +91,6 @@ fun ReceiverScreen() {
                 prefs = prefs,
                 now = now,
                 scanError = scanError,
-                cameraGranted = permissions.camera,
-                bluetoothGranted = permissions.bluetooth,
                 onScan = {
                     if (permissions.camera) launchQrScan(context, scanLauncher::launch) else cameraLauncher.launch(Manifest.permission.CAMERA)
                 },
@@ -129,8 +127,10 @@ private fun ReceiverControlCard(state: ReceiverState) {
             onStart = { ReceiverRuntime.start(context) },
             onStop = { ReceiverRuntime.stop(context) },
         )
-        if (state.running && state.phase == ReceiverPhase.CONNECTING && state.progress != null) {
-            HintLine(stringResource(R.string.receiver_trying, state.progress))
+        if (state.running && state.phase == ReceiverPhase.CONNECTING) {
+            state.progress?.let { HintLine(stringResource(R.string.receiver_trying, describeTarget(it))) }
+            // Being allowed to inject is not the same as injecting; nothing reaches other apps yet.
+            HintLine(stringResource(R.string.receiver_hint_not_linked))
         }
     }
 }
@@ -139,6 +139,7 @@ private fun ReceiverControlCard(state: ReceiverState) {
 private fun MockStatusCard(state: ReceiverState) {
     val context = LocalContext.current
     val ready = state.mockReady
+    val streaming = state.phase == ReceiverPhase.CONNECTED
     SectionCard(
         title = stringResource(R.string.section_mock),
         trailing = {
@@ -147,7 +148,9 @@ private fun MockStatusCard(state: ReceiverState) {
     ) {
         if (ready) {
             val names = state.mockProviders.filter { it.registered }.joinToString(", ") { it.name }
-            StatusLine(true, stringResource(R.string.mock_ready, names))
+            // Neutral while nothing is connected: the grant alone puts no position anywhere.
+            StatusLine(ok = if (streaming) true else null, status = stringResource(if (streaming) R.string.mock_ready_active else R.string.mock_ready, names))
+            if (!streaming) HintLine(stringResource(R.string.mock_ready_no_link))
         } else {
             StatusLine(false, stringResource(R.string.mock_not_ready))
             HintLine(stringResource(R.string.mock_step_developer_options), stringResource(R.string.action_open)) {
@@ -166,20 +169,26 @@ private fun MockStatusCard(state: ReceiverState) {
     }
 }
 
+/**
+ * How this device reaches the phone, one way at a time. "Auto" needs neither an address nor a
+ * scan; "Bluetooth" needs only the phone picked from the devices paired in system settings. The
+ * address belongs to "Manual address" alone, so choosing Bluetooth never asks for it.
+ */
 @Composable
 private fun ReceiverConnectionCard(
     state: ReceiverState,
     prefs: Prefs,
     now: Long,
     scanError: Boolean,
-    cameraGranted: Boolean,
-    bluetoothGranted: Boolean,
     onScan: () -> Unit,
 ) {
     val context = LocalContext.current
+    val permissions = rememberPermissionSnapshot()
     var showPicker by rememberSaveable { mutableStateOf(false) }
-    // Declining either permission simply keeps the snapshot false; the user can try again.
-    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // Declining the permission simply keeps the snapshot false; the user can try again.
+    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showPicker = true
+    }
     if (showPicker) {
         BluetoothPickerDialog(
             onDismiss = { showPicker = false },
@@ -191,94 +200,178 @@ private fun ReceiverConnectionCard(
         )
     }
     SectionCard(title = stringResource(R.string.section_link)) {
-        when (state.phase) {
-            ReceiverPhase.IDLE -> HintLine(stringResource(R.string.receiver_hint_start))
-
-            ReceiverPhase.CONNECTING -> {
-                state.error?.let { HintLine(it) }
-                HintLine(stringResource(R.string.receiver_hint_hotspot))
-            }
-
-            ReceiverPhase.NEED_PIN, ReceiverPhase.PAIRING -> HintLine(stringResource(R.string.receiver_hint_pin))
-
-            ReceiverPhase.CONNECTED -> {
-                ValueRow(stringResource(R.string.label_phone), state.senderName, stringResource(R.string.label_transport), state.transport)
-                ValueRow(
-                    stringResource(R.string.label_rtt),
-                    if (state.rttMs >= 0) stringResource(R.string.value_ms, state.rttMs.toInt()) else "—",
-                    stringResource(R.string.label_rate),
-                    stringResource(R.string.value_hz, formatRate(state.fixRateHz)),
-                )
-                ValueRow(
-                    stringResource(R.string.label_injected),
-                    state.injectedFixes.toString(),
-                    stringResource(R.string.label_connected_for),
-                    formatDuration(state.connectedForMs(now)),
-                )
-                if (state.skippedFixes > 0 && !state.mockReady) {
-                    HintLine(stringResource(R.string.receiver_hint_not_injected, state.skippedFixes))
-                }
-            }
-        }
+        LinkStatus(state, prefs, permissions, now, onRequestBluetooth = { bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) })
 
         HorizontalDivider()
 
         SettingChoice(
             title = stringResource(R.string.setting_connect_mode),
-            summary = stringResource(R.string.setting_connect_mode_summary),
+            summary = stringResource(modeSummary(prefs.connectMode)),
             options = listOf(
                 ConnectMode.AUTO to stringResource(R.string.mode_auto),
-                ConnectMode.MANUAL to stringResource(R.string.mode_manual),
                 ConnectMode.BLUETOOTH to stringResource(R.string.mode_bluetooth),
+                ConnectMode.MANUAL to stringResource(R.string.mode_manual),
             ),
             selected = prefs.connectMode,
             onSelect = { mode -> AppSettings.update { it.copy(connectMode = mode) } },
         )
 
-        if (prefs.connectMode != ConnectMode.BLUETOOTH) {
-            var address by rememberSaveable(prefs.manualTarget) { mutableStateOf(prefs.manualTarget) }
-            OutlinedTextField(
-                value = address,
-                onValueChange = { address = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text(stringResource(R.string.setting_manual_target)) },
-                supportingText = { Text(stringResource(R.string.setting_manual_target_hint)) },
-                isError = address.isNotBlank() && !address.contains(":"),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        if (ReceiverRuntime.setManualTarget(address) != null) {
-                            ReceiverRuntime.refresh(context)
-                        }
-                    },
-                    enabled = address.isNotBlank(),
-                ) { Text(stringResource(R.string.action_save_address)) }
+        when (prefs.connectMode) {
+            ConnectMode.AUTO -> {
                 OutlinedButton(onClick = onScan) { Text(stringResource(R.string.action_scan)) }
+                Text(stringResource(R.string.receiver_scan_tip), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (prefs.manualTarget.isNotBlank()) {
+                    HintLine(stringResource(R.string.receiver_scan_remembered, prefs.manualTarget), stringResource(R.string.action_forget_address)) {
+                        AppSettings.update { it.copy(manualTarget = "") }
+                        ReceiverRuntime.refresh(context)
+                    }
+                }
             }
-        }
 
-        if (prefs.connectMode != ConnectMode.MANUAL) {
-            HorizontalDivider()
-            SettingSwitch(
-                title = stringResource(R.string.setting_bluetooth),
-                summary = prefs.bluetoothAddress.ifBlank { stringResource(R.string.setting_bluetooth_hint) },
-                checked = prefs.bluetoothAddress.isNotBlank(),
-                onCheckedChange = { enabled -> if (!enabled) AppSettings.update { it.copy(bluetoothAddress = "") } },
-            )
-            OutlinedButton(
-                onClick = { if (bluetoothGranted) showPicker = true else bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
-                enabled = !bluetoothGranted || BtProfile.adapter(context)?.isEnabled == true,
-            ) { Text(stringResource(R.string.action_pick_bluetooth)) }
-            if (bluetoothGranted && BtProfile.adapter(context)?.isEnabled != true) {
-                HintLine(stringResource(R.string.bt_off_hint), stringResource(R.string.action_enable)) { SystemScreens.openBluetoothSettings(context) }
+            ConnectMode.BLUETOOTH -> {
+                val adapterOn = rememberBluetoothOn(permissions.bluetooth)
+                val facts = remember(permissions, prefs.bluetoothAddress, adapterOn) {
+                    bluetoothFacts(context, prefs.bluetoothAddress, permissions.bluetooth, adapterOn)
+                }
+                if (facts.pickedName == null) {
+                    HintLine(stringResource(R.string.setting_bluetooth_hint))
+                } else {
+                    ValueRow(stringResource(R.string.setting_bluetooth), facts.pickedName, stringResource(R.string.mode_bluetooth), prefs.bluetoothAddress)
+                }
+                OutlinedButton(
+                    onClick = { if (permissions.bluetooth) showPicker = true else bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                    enabled = !permissions.bluetooth || facts.adapterOn,
+                ) { Text(stringResource(R.string.action_pick_bluetooth)) }
+                if (permissions.bluetooth && !facts.adapterOn) {
+                    HintLine(stringResource(R.string.bt_off_hint), stringResource(R.string.action_enable)) { SystemScreens.openBluetoothSettings(context) }
+                }
+                HintLine(stringResource(R.string.receiver_bt_hint))
+                AlwaysAllowBluetoothHint()
+            }
+
+            ConnectMode.MANUAL -> {
+                var address by rememberSaveable(prefs.manualTarget) { mutableStateOf(prefs.manualTarget) }
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.setting_manual_target)) },
+                    supportingText = { Text(stringResource(R.string.setting_manual_target_hint)) },
+                    isError = address.isNotBlank() && !address.contains(":"),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (ReceiverRuntime.setManualTarget(address) != null) {
+                                ReceiverRuntime.refresh(context)
+                            }
+                        },
+                        enabled = address.isNotBlank(),
+                    ) { Text(stringResource(R.string.action_save_address)) }
+                    OutlinedButton(onClick = onScan) { Text(stringResource(R.string.action_scan)) }
+                }
             }
         }
 
         if (scanError) ErrorLine(stringResource(R.string.scan_invalid))
     }
+}
+
+/** What the phone's end of the link looks like right now, by connection mode. */
+@Composable
+private fun LinkStatus(state: ReceiverState, prefs: Prefs, permissions: PermissionSnapshot, now: Long, onRequestBluetooth: () -> Unit) {
+    val context = LocalContext.current
+    when (state.phase) {
+        ReceiverPhase.IDLE -> HintLine(stringResource(R.string.receiver_hint_start))
+
+        ReceiverPhase.NEED_PIN, ReceiverPhase.PAIRING -> HintLine(stringResource(R.string.receiver_hint_pin))
+
+        ReceiverPhase.CONNECTED -> {
+            ValueRow(stringResource(R.string.label_phone), state.senderName, stringResource(R.string.label_transport), state.transport)
+            ValueRow(
+                stringResource(R.string.label_rtt),
+                if (state.rttMs >= 0) stringResource(R.string.value_ms, state.rttMs.toInt()) else "—",
+                stringResource(R.string.label_rate),
+                stringResource(R.string.value_hz, formatRate(state.fixRateHz)),
+            )
+            ValueRow(
+                stringResource(R.string.label_injected),
+                state.injectedFixes.toString(),
+                stringResource(R.string.label_connected_for),
+                formatDuration(state.connectedForMs(now)),
+            )
+            if (state.skippedFixes > 0 && !state.mockReady) {
+                HintLine(stringResource(R.string.receiver_hint_not_injected, state.skippedFixes))
+            }
+        }
+
+        ReceiverPhase.CONNECTING -> {
+            when (prefs.connectMode) {
+                // Each way of reaching the phone fails for its own reasons, so the advice differs.
+                ConnectMode.AUTO -> {
+                    state.error?.let { HintLine(it) }
+                    HintLine(stringResource(R.string.receiver_hint_hotspot))
+                }
+
+                ConnectMode.MANUAL -> {
+                    state.error?.let { HintLine(it) }
+                    HintLine(stringResource(R.string.receiver_hint_manual))
+                }
+
+                ConnectMode.BLUETOOTH -> {
+                    val adapterOn = rememberBluetoothOn(permissions.bluetooth)
+                    val failing = state.error != null
+                    when {
+                        !permissions.bluetooth -> ErrorLine(stringResource(R.string.receiver_bt_no_permission), stringResource(R.string.action_grant), onRequestBluetooth)
+
+                        !adapterOn -> ErrorLine(stringResource(R.string.receiver_bt_off), stringResource(R.string.action_enable)) {
+                            SystemScreens.openBluetoothSettings(context)
+                        }
+
+                        prefs.bluetoothAddress.isBlank() -> HintLine(stringResource(R.string.receiver_bt_no_device))
+
+                        failing -> ErrorLine(stringResource(R.string.receiver_bt_unreachable))
+                    }
+                }
+            }
+            state.progress?.let { HintLine(stringResource(R.string.receiver_trying, describeTarget(it))) }
+        }
+    }
+}
+
+private fun modeSummary(mode: ConnectMode): Int = when (mode) {
+    ConnectMode.AUTO -> R.string.mode_auto_summary
+    ConnectMode.BLUETOOTH -> R.string.mode_bluetooth_summary
+    ConnectMode.MANUAL -> R.string.mode_manual_summary
+}
+
+/** The connector's short notes on what it is trying, in words: "gateway 10.0.2.2", "bluetooth". */
+@Composable
+private fun describeTarget(note: String): String = when {
+    note == "bluetooth" -> stringResource(R.string.mode_bluetooth)
+    note.startsWith("gateway ") -> stringResource(R.string.receiver_trying_gateway, note.removePrefix("gateway "))
+    note.startsWith("discovered ") -> note.removePrefix("discovered ").replaceFirst(" at ", " · ")
+    // "QR", "last" and "manual" all just name an address.
+    else -> note.substringAfter(' ')
+}
+
+/** What is known about Bluetooth right now; the names need the permission to be read. */
+private class BluetoothFacts(val adapterOn: Boolean, val pickedName: String?)
+
+private fun bluetoothFacts(context: android.content.Context, address: String, granted: Boolean, adapterOn: Boolean): BluetoothFacts {
+    val adapter = if (granted) BtProfile.adapter(context) else null
+    val name = if (adapter == null || address.isBlank()) {
+        null
+    } else {
+        try {
+            adapter.getRemoteDevice(address)?.name
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+    return BluetoothFacts(adapterOn = adapterOn, pickedName = name)
 }
 
 @Composable
@@ -319,6 +412,7 @@ private fun ReceiverPositionCard(state: ReceiverState, now: Long) {
 
 @Composable
 private fun ReceiverPairedCard(state: ReceiverState) {
+    val context = LocalContext.current
     SectionCard(title = stringResource(R.string.section_paired_phones)) {
         if (state.pairedSenders.isEmpty()) {
             Text(stringResource(R.string.receiver_no_paired), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -330,7 +424,7 @@ private fun ReceiverPairedCard(state: ReceiverState) {
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { ReceiverRuntime.forgetSender(peer.id) }) { Text(stringResource(R.string.action_forget)) }
+                TextButton(onClick = { ReceiverRuntime.forgetSender(context, peer.id) }) { Text(stringResource(R.string.action_forget)) }
             }
         }
     }

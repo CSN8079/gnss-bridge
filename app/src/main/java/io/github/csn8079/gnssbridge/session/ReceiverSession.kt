@@ -79,10 +79,6 @@ class ReceiverSession(
         private set
 
     @Volatile
-    var established: Boolean = false
-        private set
-
-    @Volatile
     var rttMs: Long = -1
         private set
 
@@ -304,10 +300,11 @@ class ReceiverSession(
         }
     }
 
-    /** Measures the round-trip time from the tablet to the phone. */
-    fun ping() {
-        sendEncrypted(MsgType.PING, Ping(System.nanoTime()).encode())
-    }
+    /**
+     * Measures the round-trip time from the tablet to the phone. False while the handshake is
+     * still running: the phone would then count the ping as a protocol violation.
+     */
+    fun ping(): Boolean = sendEncrypted(MsgType.PING, Ping(System.nanoTime()).encode())
 
     companion object {
         const val MAX_PIN_ATTEMPTS = 5

@@ -122,11 +122,13 @@ class AppSettingsTest : RobolectricCase() {
 
     @Test
     fun updatesArePublishedAndPersisted() {
-        AppSettings.update { it.copy(tcpPort = 50000, connectMode = ConnectMode.BLUETOOTH, smoothing = true) }
+        AppSettings.update { it.copy(tcpPort = 50000, connectMode = ConnectMode.BLUETOOTH, smoothing = true, smoothingRateHz = 10, receiverKeepAwake = false) }
         assertEquals(Prefs.DEFAULT_PORT, 47890)
         assertEquals(50000, AppSettings.state.value.tcpPort)
         assertEquals(ConnectMode.BLUETOOTH, AppSettings.state.value.connectMode)
         assertTrue(AppSettings.state.value.smoothing)
+        assertEquals(10, AppSettings.state.value.smoothingRateHz)
+        assertFalse(AppSettings.state.value.receiverKeepAwake)
 
         // A new process only has the preferences file to go on.
         AppSettings.reset()
@@ -134,6 +136,8 @@ class AppSettingsTest : RobolectricCase() {
         assertEquals(50000, AppSettings.state.value.tcpPort)
         assertEquals(ConnectMode.BLUETOOTH, AppSettings.state.value.connectMode)
         assertTrue(AppSettings.state.value.smoothing)
+        assertEquals(10, AppSettings.state.value.smoothingRateHz)
+        assertFalse(AppSettings.state.value.receiverKeepAwake)
         assertFalse(AppSettings.state.value.senderEnabled)
     }
 
@@ -149,5 +153,18 @@ class AppSettingsTest : RobolectricCase() {
     fun intervalsAreDistinctAndOrdered() {
         assertEquals(Prefs.INTERVAL_CHOICES, Prefs.INTERVAL_CHOICES.distinct().sorted())
         assertNotEquals(Prefs.INTERVAL_CHOICES, Prefs.STALE_CHOICES)
+    }
+
+    @Test
+    fun theFastestIntervalIsWhatCommonChipsetsCanDo() {
+        // 10 Hz is the floor of current GNSS hardware; asking for more only repeats positions.
+        assertEquals(100L, Prefs.INTERVAL_CHOICES.first())
+    }
+
+    @Test
+    fun smoothingRatesAreWholeNumbersOfPositionsPerSecond() {
+        assertEquals(Prefs.SMOOTHING_RATES, Prefs.SMOOTHING_RATES.distinct().sorted())
+        assertTrue(Prefs.SMOOTHING_RATES.contains(Prefs().smoothingRateHz))
+        assertTrue(Prefs.SMOOTHING_RATES.all { it > 0 && 1_000 % it == 0 })
     }
 }

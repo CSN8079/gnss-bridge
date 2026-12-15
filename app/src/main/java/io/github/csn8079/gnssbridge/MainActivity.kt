@@ -14,6 +14,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The "paired devices" lists come from storage; they must not wait for a role to run.
+        SenderRuntime.reloadPairing(this)
+        ReceiverRuntime.reloadPairing(this)
         setContent {
             GnssBridgeTheme {
                 MainScreen()

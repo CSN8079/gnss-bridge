@@ -1,5 +1,6 @@
 package io.github.csn8079.gnssbridge.sender
 
+import android.app.NotificationManager
 import android.app.Service
 import android.os.BatteryManager
 import android.content.Intent
@@ -10,7 +11,6 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Binder
 import android.os.IBinder
-import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -28,6 +28,7 @@ import io.github.csn8079.gnssbridge.net.SenderServer
 import io.github.csn8079.gnssbridge.platform.Actions
 import io.github.csn8079.gnssbridge.platform.DiagLog
 import io.github.csn8079.gnssbridge.platform.DeviceInfo
+import io.github.csn8079.gnssbridge.platform.KeepAwake
 import io.github.csn8079.gnssbridge.platform.Notifications
 import io.github.csn8079.gnssbridge.platform.Perms
 import io.github.csn8079.gnssbridge.proto.SatInfo
@@ -71,13 +72,20 @@ class SenderService : Service() {
 
     private var server: SenderServer? = null
     private var btAcceptor: BtAcceptor? = null
+
+    /** Why the Bluetooth channel is down, as last reported; the ticker retries and only logs changes. */
+    private var bluetoothProblem: String? = null
+
     private var locationSource: PhoneLocationSource? = null
     private var locationSettings: PhoneLocationSource.Settings? = null
     private var ticker: Job? = null
-    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** The wake lock and the Wi-Fi lock, leased; see [KeepAwake]. */
+    private val keepAwake = KeepAwake(this, "sender")
     private var startedAtMs = 0L
     private var lastLocationEnabled = true
     private var lastNotification: String? = null
+    private var lastTickAtMs = 0L
 
     /** Alive as a foreground service, but without the location type, so not streaming yet. */
     private var paused = false
@@ -205,9 +213,21 @@ class SenderService : Service() {
                 pairedDevices = store.receivers(),
             )
         }
+        // The prompt to continue is all there is to show, so it stays up like the running status.
+        showPausedNotification()
+        ticker?.cancel()
+        ticker = scope.launch {
+            while (scope.isActive) {
+                delay(TICK_MS * 3)
+                if (Notifications.isShown(this@SenderService, Notifications.ID_SENDER) == false) showPausedNotification()
+            }
+        }
+    }
+
+    private fun showPausedNotification() {
         val text = getString(R.string.notif_sender_paused)
         lastNotification = text
-        getSystemService(android.app.NotificationManager::class.java)
+        getSystemService(NotificationManager::class.java)
             ?.notify(Notifications.ID_SENDER, Notifications.sender(this, text))
     }
 
@@ -219,6 +239,9 @@ class SenderService : Service() {
             stopSelf()
             return
         }
+        // Whatever ran while waiting (the loop that kept the paused notice up) is done now.
+        ticker?.cancel()
+        lastTickAtMs = 0L
         val prefs = AppSettings.state.value
         AppSettings.update { it.copy(senderEnabled = true) }
         paused = false
@@ -242,7 +265,7 @@ class SenderService : Service() {
         DiagLog.i(TAG, "sender started on port ${prefs.tcpPort}, id ${store.senderId}")
         DiagLog.i(TAG, "location access: ${Perms.describeLocationAccess(this)}")
 
-        if (prefs.senderKeepAwake) acquireWakeLock()
+        if (prefs.senderKeepAwake) keepAwake.acquire(WAKE_LOCK_LEASE_MS)
 
         val newServer = SenderServer(prefs.tcpPort, store.senderId, store.senderName, scope, ::handleLink)
         server = newServer
@@ -272,21 +295,37 @@ class SenderService : Service() {
         }
     }
 
+    /**
+     * Opens the Bluetooth listener. What went wrong is told apart here, because the three causes
+     * call for different things from the user: grant "nearby devices", turn Bluetooth on, or
+     * nothing at all, since the ticker keeps trying and the channel comes up by itself once
+     * Bluetooth is on or the permission has been widened.
+     */
     private fun startBluetooth() {
         if (btAcceptor != null) return
         try {
-            val adapter = checkNotNull(BtProfile.adapter(this)) { "no Bluetooth adapter" }
+            if (!Perms.hasBluetooth(this)) throw SecurityException("BLUETOOTH_CONNECT not granted")
+            val adapter = BtProfile.adapter(this) ?: return unavailable(getString(R.string.sender_error_bluetooth_unsupported))
+            if (!adapter.isEnabled) return unavailable(getString(R.string.sender_error_bluetooth_off))
             val acceptor = BtAcceptor(this, scope, adapter, ::handleLink)
             acceptor.start()
             btAcceptor = acceptor
+            bluetoothProblem = null
             SenderRuntime.update { it.copy(bluetoothListening = true, bluetoothError = null) }
         } catch (e: SecurityException) {
-            DiagLog.w(TAG, "Bluetooth server not started: BLUETOOTH_CONNECT not granted")
-            SenderRuntime.update { it.copy(bluetoothListening = false, bluetoothError = getString(R.string.sender_error_bluetooth)) }
+            unavailable(getString(R.string.sender_error_bluetooth_permission))
         } catch (e: Exception) {
-            DiagLog.e(TAG, "Bluetooth server not started", e)
-            SenderRuntime.update { it.copy(bluetoothListening = false, bluetoothError = getString(R.string.sender_error_bluetooth)) }
+            unavailable(getString(R.string.sender_error_bluetooth_failed, e.message ?: e.javaClass.simpleName))
         }
+    }
+
+    private fun unavailable(message: String) {
+        // The ticker retries every few seconds; the log only needs to hear about a new cause.
+        if (message != bluetoothProblem) {
+            DiagLog.w(TAG, "Bluetooth channel not started: $message")
+            bluetoothProblem = message
+        }
+        SenderRuntime.update { it.copy(bluetoothListening = false, bluetoothError = message) }
     }
 
     private fun handleLink(link: Link) {
@@ -321,7 +360,9 @@ class SenderService : Service() {
             is SenderSession.Event.Closed -> {
                 val session = event.session
                 peers -= session
-                DiagLog.i(TAG, "receiver disconnected: ${session.peerName} (${event.reason ?: "closed"})")
+                // Where the stream stopped says why: with the screen off the Wi-Fi chip may doze
+                // and stop passing traffic for the tablets on the hotspot.
+                DiagLog.i(TAG, "receiver disconnected: ${session.peerName} (${event.reason ?: "closed"}); ${DeviceInfo.surroundings(this)}")
                 SenderRuntime.update { it.copy(peers = peerViews(), pairedDevices = store.receivers()) }
             }
         }
@@ -348,7 +389,14 @@ class SenderService : Service() {
         while (scope.isActive) {
             delay(TICK_MS)
             tick++
-            renewWakeLock()
+            val tickedAt = SystemClock.elapsedRealtime()
+            // A tick this late means the process was not running in between: frozen by the system,
+            // or the device asleep. No fix left the phone during that time.
+            if (lastTickAtMs != 0L && tickedAt - lastTickAtMs > TICK_MS * STALL_TICKS) {
+                DiagLog.w(TAG, "process stood still for ${(tickedAt - lastTickAtMs) / 1000} s; ${DeviceInfo.surroundings(this)}")
+            }
+            lastTickAtMs = tickedAt
+            if (AppSettings.state.value.senderKeepAwake) keepAwake.renew(WAKE_LOCK_LEASE_MS)
             val enabled = try {
                 locationManager.isLocationEnabled
             } catch (_: Exception) {
@@ -360,6 +408,8 @@ class SenderService : Service() {
                 if (enabled) locationSettings?.let { restartLocation(it) }
                 lastLocationEnabled = enabled
             }
+            // The channel comes up by itself once Bluetooth is on or the permission covers the background.
+            if (btAcceptor == null && tick % BLUETOOTH_RETRY_TICKS == 0 && AppSettings.state.value.senderBluetooth) startBluetooth()
             val now = SystemClock.elapsedRealtime()
             val status = Status(
                 batteryPct = batteryPercent(),
@@ -406,34 +456,36 @@ class SenderService : Service() {
             startLocation(prefs)
         }
         if (prefs.senderBluetooth) startBluetooth() else stopBluetooth()
-        if (prefs.senderKeepAwake) acquireWakeLock() else releaseWakeLock()
+        if (prefs.senderKeepAwake) keepAwake.acquire(WAKE_LOCK_LEASE_MS) else keepAwake.release()
         SenderRuntime.update { it.copy(pairedDevices = store.receivers(), pin = store.pin) }
     }
 
     private fun stopBluetooth() {
         btAcceptor?.stop()
         btAcceptor = null
+        bluetoothProblem = null
         SenderRuntime.update { it.copy(bluetoothListening = false, bluetoothError = null) }
     }
 
     /** Stops for good, as opposed to waiting; a paused sender is stopped here as well. */
     private fun stopWork(reason: String) {
         val runningServer = server
+        ticker?.cancel()
+        ticker = null
+        lastTickAtMs = 0L
         if (runningServer != null) {
             peers.forEach { peer ->
                 peer.bye(reason)
                 peer.close()
             }
             peers.clear()
-            ticker?.cancel()
-            ticker = null
             locationSource?.stop()
             locationSource = null
             locationSettings = null
             runningServer.stop()
             server = null
             stopBluetooth()
-            releaseWakeLock()
+            keepAwake.release()
         } else if (!paused) {
             return
         }
@@ -471,6 +523,10 @@ class SenderService : Service() {
         peers.filter { it.peerId == peerId }.forEach { it.close() }
     }
 
+    /**
+     * Refreshes the status text, and puts the notification back when it was cleared: the status
+     * is the only sign outside the app that the sender is running, so it stays up.
+     */
     private fun updateNotification() {
         val state = SenderRuntime.state.value
         val text = when {
@@ -481,9 +537,12 @@ class SenderService : Service() {
                 R.plurals.notif_sender_streaming, state.peers.size, state.peers.size, state.lastFix.accuracyM.toInt(),
             )
         }
-        if (text == lastNotification) return
+        // Null means the user switched notifications off; bringing it back would be futile.
+        val cleared = Notifications.isShown(this, Notifications.ID_SENDER) == false
+        if (text == lastNotification && !cleared) return
+        if (cleared) DiagLog.i(TAG, "status notification was cleared; showing it again")
         lastNotification = text
-        getSystemService(android.app.NotificationManager::class.java)?.notify(Notifications.ID_SENDER, Notifications.sender(this, text))
+        getSystemService(NotificationManager::class.java)?.notify(Notifications.ID_SENDER, Notifications.sender(this, text))
     }
 
     private fun satelliteSnapshot(status: GnssStatus): Sats {
@@ -513,25 +572,6 @@ class SenderService : Service() {
         return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(PowerManager::class.java)
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GnssBridge:sender").apply {
-            setReferenceCounted(false)
-            acquire(WAKE_LOCK_LEASE_MS)
-        }
-    }
-
-    /** The lease is finite so that a lock can never outlive the service for long; the ticker renews it. */
-    private fun renewWakeLock() {
-        wakeLock?.let { if (!it.isHeld) it.acquire(WAKE_LOCK_LEASE_MS) }
-    }
-
-    private fun releaseWakeLock() {
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
-    }
-
     private companion object {
         const val TAG = "sender"
         const val TICK_MS = 2_000L
@@ -539,6 +579,12 @@ class SenderService : Service() {
         const val NMEA_TAIL = 12
         const val MAX_PEERS = 8
         const val WAKE_LOCK_LEASE_MS = 10 * 60_000L
+
+        /** Ticks between attempts to bring the Bluetooth channel up; one tick is two seconds. */
+        const val BLUETOOTH_RETRY_TICKS = 5
+
+        /** Ticks the loop may be late by before that is taken as a sign the process was frozen. */
+        const val STALL_TICKS = 3
 
         /** Fixes older than this are not worth replaying to a newly connected receiver. */
         const val RECENT_FIX_MS = 10_000

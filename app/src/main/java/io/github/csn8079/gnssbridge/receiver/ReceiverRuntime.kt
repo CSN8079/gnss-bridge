@@ -9,6 +9,7 @@ import io.github.csn8079.gnssbridge.data.FixView
 import io.github.csn8079.gnssbridge.data.HostPort
 import io.github.csn8079.gnssbridge.data.PairingUri
 import io.github.csn8079.gnssbridge.data.Prefs
+import io.github.csn8079.gnssbridge.data.PrefsPairingStore
 import io.github.csn8079.gnssbridge.platform.Actions
 import io.github.csn8079.gnssbridge.proto.SatInfo
 import io.github.csn8079.gnssbridge.session.TokenStore
@@ -126,11 +127,6 @@ object ReceiverRuntime {
         service?.submitPin(pin)
     }
 
-    /** Removes a phone's token so that it asks for the pairing code again next time. */
-    fun forgetSender(senderId: String) {
-        service?.forgetSender(senderId)
-    }
-
     /**
      * Applies a QR code scanned from the phone: remembers its address and uses the embedded
      * pairing code for the next connection, starting the receiver if necessary.
@@ -149,5 +145,28 @@ object ReceiverRuntime {
     /** Validates and stores a typed address; null when it cannot be parsed. */
     fun setManualTarget(text: String): HostPort? = HostPort.parse(text)?.also {
         AppSettings.update { prefs -> prefs.copy(manualTarget = it.toString()) }
+    }
+
+    /** Removes a phone's token so that it asks for the pairing code again next time; works whether or not the receiver runs. */
+    fun forgetSender(context: Context, senderId: String) {
+        val running = service
+        if (running != null) {
+            running.forgetSender(senderId)
+            return
+        }
+        val store = PrefsPairingStore(context.applicationContext)
+        forget(store, senderId)
+        update { it.copy(pairedSenders = store.senders()) }
+    }
+
+    /** Shows the phones paired earlier; the list would stay empty until the receiver runs. */
+    fun reloadPairing(context: Context) {
+        update { it.copy(pairedSenders = PrefsPairingStore(context.applicationContext).senders()) }
+    }
+
+    /** Drops the token and, for the phone connected last, the memory of that too. */
+    internal fun forget(store: PrefsPairingStore, senderId: String) {
+        store.removeSender(senderId)
+        if (store.lastSenderId == senderId) store.lastSenderId = ""
     }
 }

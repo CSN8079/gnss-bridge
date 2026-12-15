@@ -41,13 +41,17 @@ data class Prefs(
     val receiverAutostart: Boolean = false,
     /** The user wants the receiver running; restored after process death and on boot. */
     val receiverEnabled: Boolean = false,
+    /** Hold a wake lock and a Wi-Fi lock so that the stream also flows with this device's screen off. */
+    val receiverKeepAwake: Boolean = true,
     val connectMode: ConnectMode = ConnectMode.AUTO,
     /** "host:port" used in [ConnectMode.MANUAL]. */
     val manualTarget: String = "",
     /** Bluetooth MAC address used in [ConnectMode.BLUETOOTH]. */
     val bluetoothAddress: String = "",
-    /** Interpolate between fixes so that apps see a smoother 5 Hz position. */
+    /** Interpolate between fixes so that apps see a smoother, faster position stream. */
     val smoothing: Boolean = false,
+    /** Positions per second while smoothing, measurements and estimates together. */
+    val smoothingRateHz: Int = 5,
     /** Without a fix for this long the receiver reports the signal as lost. */
     val staleAfterMs: Long = 5_000L,
     /** Re-broadcast received NMEA sentences over UDP for other apps. */
@@ -56,7 +60,9 @@ data class Prefs(
 ) {
     companion object {
         const val DEFAULT_PORT = 47890
-        val INTERVAL_CHOICES: List<Long> = listOf(200L, 500L, 1_000L, 2_000L)
+        /** Requested GNSS interval on the phone. 100 ms is the floor of common chipsets; slower ones simply repeat less often. */
+        val INTERVAL_CHOICES: List<Long> = listOf(100L, 200L, 500L, 1_000L, 2_000L)
+        val SMOOTHING_RATES: List<Int> = listOf(5, 10, 20)
         val STALE_CHOICES: List<Long> = listOf(3_000L, 5_000L, 10_000L)
     }
 }
@@ -73,12 +79,14 @@ object AppSettings {
     private const val KEY_SENDER_AUTOSTART = "sender_autostart"
     private const val KEY_SENDER_ENABLED = "sender_enabled"
     private const val KEY_RECEIVER_AUTOSTART = "receiver_autostart"
-    private const val KEY_RECEIVER_ENABLED = "receiver_enabled"
-    private const val KEY_CONNECT_MODE = "connect_mode"
+        private const val KEY_RECEIVER_ENABLED = "receiver_enabled"
+        private const val KEY_RECEIVER_KEEP_AWAKE = "receiver_keep_awake"
+        private const val KEY_CONNECT_MODE = "connect_mode"
     private const val KEY_MANUAL_TARGET = "manual_target"
     private const val KEY_BLUETOOTH_ADDRESS = "bluetooth_address"
-    private const val KEY_SMOOTHING = "smoothing"
-    private const val KEY_STALE_MS = "stale_after_ms"
+        private const val KEY_SMOOTHING = "smoothing"
+        private const val KEY_SMOOTHING_RATE = "smoothing_rate_hz"
+        private const val KEY_STALE_MS = "stale_after_ms"
     private const val KEY_FORWARD_NMEA = "forward_nmea"
     private const val KEY_NMEA_TARGET = "nmea_target"
 
@@ -126,10 +134,12 @@ object AppSettings {
             senderEnabled = p.getBoolean(KEY_SENDER_ENABLED, false),
             receiverAutostart = p.getBoolean(KEY_RECEIVER_AUTOSTART, false),
             receiverEnabled = p.getBoolean(KEY_RECEIVER_ENABLED, false),
+            receiverKeepAwake = p.getBoolean(KEY_RECEIVER_KEEP_AWAKE, true),
             connectMode = readConnectMode(p),
             manualTarget = p.getString(KEY_MANUAL_TARGET, "") ?: "",
             bluetoothAddress = p.getString(KEY_BLUETOOTH_ADDRESS, "") ?: "",
             smoothing = p.getBoolean(KEY_SMOOTHING, false),
+            smoothingRateHz = p.getInt(KEY_SMOOTHING_RATE, Prefs().smoothingRateHz),
             staleAfterMs = p.getLong(KEY_STALE_MS, Prefs().staleAfterMs),
             forwardNmea = p.getBoolean(KEY_FORWARD_NMEA, false),
             nmeaTarget = p.getString(KEY_NMEA_TARGET, Prefs().nmeaTarget) ?: Prefs().nmeaTarget,
@@ -153,10 +163,12 @@ object AppSettings {
             putBoolean(KEY_SENDER_ENABLED, v.senderEnabled)
             putBoolean(KEY_RECEIVER_AUTOSTART, v.receiverAutostart)
             putBoolean(KEY_RECEIVER_ENABLED, v.receiverEnabled)
+            putBoolean(KEY_RECEIVER_KEEP_AWAKE, v.receiverKeepAwake)
             putString(KEY_CONNECT_MODE, v.connectMode.name)
             putString(KEY_MANUAL_TARGET, v.manualTarget)
             putString(KEY_BLUETOOTH_ADDRESS, v.bluetoothAddress)
             putBoolean(KEY_SMOOTHING, v.smoothing)
+            putInt(KEY_SMOOTHING_RATE, v.smoothingRateHz)
             putLong(KEY_STALE_MS, v.staleAfterMs)
             putBoolean(KEY_FORWARD_NMEA, v.forwardNmea)
             putString(KEY_NMEA_TARGET, v.nmeaTarget)

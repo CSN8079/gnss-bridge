@@ -34,6 +34,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.csn8079.gnssbridge.R
+import io.github.csn8079.gnssbridge.data.AppSettings
+import io.github.csn8079.gnssbridge.data.ConnectMode
 import io.github.csn8079.gnssbridge.data.FixView
 import io.github.csn8079.gnssbridge.receiver.ReceiverPhase
 import io.github.csn8079.gnssbridge.receiver.ReceiverRuntime
@@ -43,15 +45,20 @@ import io.github.csn8079.gnssbridge.platform.DeviceInfo
 
 /** Landing page: what this device is, which role it should play, and what still needs attention. */
 @Composable
-fun HomeScreen(onOpen: (String) -> Unit) {
+fun HomeScreen(onOpen: (String) -> Unit, reselections: Int = 0) {
     val context = LocalContext.current
     val sender by SenderRuntime.state.collectAsStateWithLifecycle()
     val receiver by ReceiverRuntime.state.collectAsStateWithLifecycle()
+    val prefs by AppSettings.state.collectAsStateWithLifecycle()
     val permissions = rememberPermissionSnapshot()
     val requestPermissions = rememberPermissionRequester()
+    // Only a device with a GNSS chip streams location, so only there is "all the time" worth asking for.
+    val streamsLocation = DeviceInfo.gnssCapabilities(context) != false
+    val bluetoothInUse = permissions.bluetooth || prefs.senderBluetooth || prefs.connectMode == ConnectMode.BLUETOOTH
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = rememberTabListState(reselections),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -127,6 +134,8 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                         onAction = { requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
                     )
                 }
+                // Granted, the next step is to widen it so that the sender also runs with the screen off.
+                if (permissions.fineLocation && streamsLocation) AlwaysAllowLocationRow()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     StatusRow(
                         ok = permissions.notifications,
@@ -143,6 +152,7 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                     actionLabel = if (permissions.locationEnabled) null else stringResource(R.string.action_enable),
                     onAction = { SystemScreens.openLocationSettings(context) },
                 )
+                if (bluetoothInUse) AlwaysAllowBluetoothRow(inUse = prefs.senderBluetooth || prefs.connectMode == ConnectMode.BLUETOOTH)
                 val mockReady = if (receiver.running) receiver.mockReady else permissions.mockAppSelected
                 StatusRow(
                     ok = mockReady,

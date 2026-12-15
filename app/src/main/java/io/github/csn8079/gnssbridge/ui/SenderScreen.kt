@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.csn8079.gnssbridge.R
 import io.github.csn8079.gnssbridge.data.AppSettings
-import io.github.csn8079.gnssbridge.data.Prefs
 import io.github.csn8079.gnssbridge.platform.DeviceInfo
 import io.github.csn8079.gnssbridge.platform.Perms
 import io.github.csn8079.gnssbridge.sender.SenderPeer
@@ -44,10 +43,9 @@ import io.github.csn8079.gnssbridge.session.TokenStore
 
 /** Phone role: stream the phone's real GNSS position to paired tablets. */
 @Composable
-fun SenderScreen() {
+fun SenderScreen(reselections: Int = 0) {
     val context = LocalContext.current
     val state by SenderRuntime.state.collectAsStateWithLifecycle()
-    val prefs by AppSettings.state.collectAsStateWithLifecycle()
     val now = rememberClock()
     val permissions = rememberPermissionSnapshot()
     var showQr by rememberSaveable { mutableStateOf(false) }
@@ -78,6 +76,7 @@ fun SenderScreen() {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = rememberTabListState(reselections),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -85,7 +84,7 @@ fun SenderScreen() {
         item { SenderControlCard(state, start, preciseHint) }
         if (state.running) {
             item { SenderPositionCard(state, now) }
-            item { SenderConnectionCard(state, prefs, showQr, onToggleQr = { showQr = !showQr }) }
+            item { SenderConnectionCard(state, showQr, onToggleQr = { showQr = !showQr }) }
         } else {
             item { SenderBeforeStartCard(preciseHint) }
         }
@@ -124,6 +123,7 @@ private fun SenderControlCard(state: SenderState, onStart: () -> Unit, preciseHi
                 SystemScreens.openAppDetails(context)
             }
         }
+        if (state.running) AlwaysAllowLocationHint()
         if (state.running && !state.locationEnabled) {
             HintLine(stringResource(R.string.sender_hint_location_off), stringResource(R.string.action_enable)) {
                 SystemScreens.openLocationSettings(context)
@@ -141,6 +141,7 @@ private fun SenderBeforeStartCard(preciseHint: Boolean) {
         }
         HintLine(stringResource(R.string.sender_tip_pair))
         HintLine(stringResource(R.string.sender_tip_battery))
+        AlwaysAllowLocationHint()
         if (preciseHint) {
             HintLine(stringResource(R.string.sender_hint_precise), stringResource(R.string.action_fix)) {
                 SystemScreens.openAppDetails(context)
@@ -196,7 +197,7 @@ private fun SenderPositionCard(state: SenderState, now: Long) {
 }
 
 @Composable
-private fun SenderConnectionCard(state: SenderState, prefs: Prefs, showQr: Boolean, onToggleQr: () -> Unit) {
+private fun SenderConnectionCard(state: SenderState, showQr: Boolean, onToggleQr: () -> Unit) {
     val context = LocalContext.current
     val pairingUri = SenderRuntime.pairingUri()
     SectionCard(
@@ -212,11 +213,6 @@ private fun SenderConnectionCard(state: SenderState, prefs: Prefs, showQr: Boole
         StatusLine(ok = state.tcpListening, status = stringResource(if (state.tcpListening) R.string.status_tcp_listening else R.string.status_tcp_down, state.tcpPort))
         // Discovery is a convenience: a missing UDP socket is not worth a red dot.
         StatusLine(ok = if (state.udpDiscovery) true else null, status = stringResource(if (state.udpDiscovery) R.string.status_udp_on else R.string.status_udp_off))
-        if (prefs.senderBluetooth) {
-            val status = state.bluetoothError
-                ?: stringResource(if (state.bluetoothListening) R.string.status_bluetooth_on else R.string.status_bluetooth_starting)
-            StatusLine(ok = if (state.bluetoothListening) true else null, status = status)
-        }
 
         Text(stringResource(R.string.label_addresses), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (state.addresses.isEmpty()) {
@@ -230,6 +226,10 @@ private fun SenderConnectionCard(state: SenderState, prefs: Prefs, showQr: Boole
 
         HorizontalDivider()
 
+        BluetoothChannelSwitch(showStatus = true)
+
+        HorizontalDivider()
+
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.label_pin), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -239,7 +239,7 @@ private fun SenderConnectionCard(state: SenderState, prefs: Prefs, showQr: Boole
                 )
             }
             TextButton(onClick = { copyToClipboard(context, state.pin, "pairing code") }) { Text(stringResource(R.string.action_copy)) }
-            TextButton(onClick = { SenderRuntime.rotatePin() }) { Text(stringResource(R.string.action_change)) }
+            TextButton(onClick = { SenderRuntime.rotatePin(context) }) { Text(stringResource(R.string.action_change)) }
         }
         Text(stringResource(R.string.sender_pin_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (state.pairingPausedForMs > 0) {
@@ -258,6 +258,63 @@ private fun SenderConnectionCard(state: SenderState, prefs: Prefs, showQr: Boole
             }
         }
     }
+}
+
+/**
+ * The switch that lets a tablet reach this phone over Bluetooth. Turning it on asks for "nearby
+ * devices" first, without which the channel cannot open at all. What is wrong afterwards shows
+ * up under the switch: the service keeps retrying, so Bluetooth being off is only a remark, and
+ * once it is on the channel comes up by itself.
+ */
+@Composable
+fun BluetoothChannelSwitch(showStatus: Boolean) {
+    val context = LocalContext.current
+    val state by SenderRuntime.state.collectAsStateWithLifecycle()
+    val prefs by AppSettings.state.collectAsStateWithLifecycle()
+    val permissions = rememberPermissionSnapshot()
+    var denied by remember { mutableStateOf(false) }
+    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            AppSettings.update { it.copy(senderBluetooth = true) }
+            SenderRuntime.refresh(context)
+        } else {
+            denied = true
+        }
+    }
+    SettingSwitch(
+        title = stringResource(R.string.setting_bluetooth_channel),
+        summary = stringResource(R.string.setting_bluetooth_channel_summary),
+        checked = prefs.senderBluetooth,
+        onCheckedChange = { on ->
+            denied = false
+            if (on && !permissions.bluetooth) {
+                requestPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                AppSettings.update { it.copy(senderBluetooth = on) }
+                SenderRuntime.refresh(context)
+            }
+        },
+    )
+    if (denied) {
+        HintLine(stringResource(R.string.sender_bt_denied), stringResource(R.string.action_grant)) {
+            requestPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+    }
+    if (!prefs.senderBluetooth) return
+
+    val adapterOn = rememberBluetoothOn(permissions.bluetooth)
+    if (!permissions.bluetooth) {
+        HintLine(stringResource(R.string.perm_bluetooth_missing), stringResource(R.string.action_grant)) {
+            requestPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+    } else if (!adapterOn) {
+        HintLine(stringResource(R.string.bt_off_hint), stringResource(R.string.action_enable)) {
+            SystemScreens.openBluetoothSettings(context)
+        }
+    }
+    state.bluetoothError?.let { ErrorLine(it) }
+    if (showStatus && state.bluetoothListening) HintLine(stringResource(R.string.status_bluetooth_on))
+    AlwaysAllowBluetoothHint()
 }
 
 @Composable
@@ -294,11 +351,12 @@ private fun PeerRow(peer: SenderPeer) {
 
 @Composable
 private fun PairedRow(peer: TokenStore.Peer) {
+    val context = LocalContext.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(peer.name.ifBlank { stringResource(R.string.value_unknown_device) }, style = MaterialTheme.typography.bodyLarge)
             Text(peer.id.take(8), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = { SenderRuntime.forgetReceiver(peer.id) }) { Text(stringResource(R.string.action_forget)) }
+        TextButton(onClick = { SenderRuntime.forgetReceiver(context, peer.id) }) { Text(stringResource(R.string.action_forget)) }
     }
 }

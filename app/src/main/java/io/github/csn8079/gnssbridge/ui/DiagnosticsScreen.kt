@@ -125,7 +125,7 @@ class LocationReadback(private val context: Context) {
 
 /** Log, a system-level readback of the location service, and the environment facts useful for bug reports. */
 @Composable
-fun DiagnosticsScreen() {
+fun DiagnosticsScreen(reselections: Int = 0) {
     val context = LocalContext.current
     val entries by DiagLog.entries.collectAsStateWithLifecycle()
     val sender by SenderRuntime.state.collectAsStateWithLifecycle()
@@ -145,6 +145,7 @@ fun DiagnosticsScreen() {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = rememberTabListState(reselections),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -199,6 +200,7 @@ fun DiagnosticsScreen() {
                 ValueRow(stringResource(R.string.label_providers), providers, stringResource(R.string.label_location_enabled), permissions.locationEnabled.toString(), maxLines = MAX_DETAIL_LINES)
                 ValueRow(stringResource(R.string.label_gnss_hardware), DeviceInfo.gnssCapabilities(context)?.toString() ?: "unknown", stringResource(R.string.label_mock_appop), permissions.mockAppSelected?.toString() ?: "unknown")
                 LabeledValue(stringResource(R.string.label_location_access), Perms.describeLocationAccess(context), Modifier.fillMaxWidth(), maxLines = MAX_DETAIL_LINES)
+                LabeledValue(stringResource(R.string.label_bluetooth_access), Perms.describeBluetoothAccess(context), Modifier.fillMaxWidth(), maxLines = MAX_DETAIL_LINES)
                 // No address to offer while the sender is stopped, e.g. on a tablet that only receives.
                 val addresses = sender.addresses.joinToString("  ")
                 LabeledValue(stringResource(R.string.label_addresses), addresses.ifEmpty { stringResource(R.string.value_none) }, Modifier.fillMaxWidth(), maxLines = MAX_DETAIL_LINES)
@@ -251,8 +253,17 @@ private fun ReadbackRow(provider: String, sample: LocationReadback.Sample, now: 
                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             )
             Text(
-                // A sample can arrive between two ticks of the interface clock; it is not from the future.
-                stringResource(R.string.diag_readback_detail, formatMeters(sample.accuracyM), formatAge((now - sample.receivedAtMs).coerceAtLeast(0L))),
+                // The speed is what a navigation app shows; seeing it here proves it made it across.
+                if (sample.speedMps != null) {
+                    stringResource(
+                        R.string.diag_readback_detail_speed,
+                        formatMeters(sample.accuracyM),
+                        stringResource(R.string.unit_kmh, formatKmh(sample.speedMps)),
+                        formatAge((now - sample.receivedAtMs).coerceAtLeast(0L)),
+                    )
+                } else {
+                    stringResource(R.string.diag_readback_detail, formatMeters(sample.accuracyM), formatAge((now - sample.receivedAtMs).coerceAtLeast(0L)))
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

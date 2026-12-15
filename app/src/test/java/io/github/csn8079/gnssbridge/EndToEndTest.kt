@@ -189,7 +189,8 @@ class EndToEndTest : RobolectricCase() {
                 waitFor("fix $index to be injected") { ReceiverRuntime.state.value.injectedFixes > index }
             }
 
-            // The framework handed them to a listener that is not this app, in order.
+            // The framework handed them to a listener that is not this app, in order, complete:
+            // speed, course and altitude are what a navigation app shows besides the position.
             waitFor("the framework to hand the fixes to other apps") { seenByNavigationApp.size >= FIXES }
             assertEquals(FIXES, shadow.injected.size)
             assertEquals(FIXES, seenByNavigationApp.size)
@@ -198,6 +199,12 @@ class EndToEndTest : RobolectricCase() {
                 assertEquals(31.2304 + index * 1e-5, location.latitude, 2e-6)
                 assertEquals(121.4737 + index * 2e-5, location.longitude, 2e-6)
                 assertEquals(5f, location.accuracy, 1e-6f)
+                assertTrue("fix $index came without a speed", location.hasSpeed())
+                assertEquals(12f, location.speed, 1e-6f)
+                assertTrue(location.hasBearing())
+                assertEquals(90f, location.bearing, 1e-6f)
+                assertTrue(location.hasAltitude())
+                assertEquals(10.0, location.altitude, 1e-6)
             }
         } finally {
             answering.cancel()
@@ -240,6 +247,37 @@ class EndToEndTest : RobolectricCase() {
         ReceiverRuntime.submitPin(SenderRuntime.state.value.pin)
         waitFor("the receiver to connect") { ReceiverRuntime.state.value.phase == ReceiverPhase.CONNECTED }
         assertEquals(1, SenderRuntime.state.value.peers.size)
+    }
+
+    /**
+     * A person needs a few seconds to read the code off the phone and type it. The receiver's
+     * ticker runs meanwhile, measuring the round trip once a second; a session that is still
+     * pairing must not be disturbed by that. It once was: the pings queued up during the prompt,
+     * took frame numbers ahead of the pairing reply, and the phone then rejected that reply as
+     * inauthentic, so the prompt vanished and came back however correct the code was.
+     */
+    @Test
+    fun thePairingPromptSurvivesASlowUser() {
+        start(SenderService::class.java)
+        waitFor("the sender to listen") { SenderRuntime.state.value.tcpListening }
+        start(ReceiverService::class.java)
+        waitFor("the pairing prompt") { ReceiverRuntime.state.value.phase == ReceiverPhase.NEED_PIN }
+
+        // Wall-clock time: the services' tickers keep it in these tests.
+        repeat(3) {
+            Thread.sleep(1_000)
+            idleMain()
+        }
+        assertEquals(ReceiverPhase.NEED_PIN, ReceiverRuntime.state.value.phase)
+
+        ReceiverRuntime.submitPin(SenderRuntime.state.value.pin)
+        waitFor("the receiver to connect with the right code") { ReceiverRuntime.state.value.phase == ReceiverPhase.CONNECTED }
+        assertEquals(1, SenderRuntime.state.value.peers.size)
+        assertEquals(1, PrefsPairingStore(app).senders().size)
+        assertFalse("the prompt came back after a correct code", ReceiverRuntime.state.value.pinError)
+
+        // The round trip the ticker measures ends up on the connection card.
+        waitFor("the tablet to measure the round trip") { ReceiverRuntime.state.value.rttMs >= 0 }
     }
 
     @Test

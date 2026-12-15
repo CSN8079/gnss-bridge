@@ -8,6 +8,7 @@ import io.github.csn8079.gnssbridge.data.FixView
 import io.github.csn8079.gnssbridge.data.HostPort
 import io.github.csn8079.gnssbridge.data.PairingUri
 import io.github.csn8079.gnssbridge.data.Prefs
+import io.github.csn8079.gnssbridge.data.PrefsPairingStore
 import io.github.csn8079.gnssbridge.platform.Actions
 import io.github.csn8079.gnssbridge.session.TokenStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,12 +116,32 @@ object SenderRuntime {
         if (service != null) context.startService(Intent(context, SenderService::class.java).setAction(Actions.REFRESH))
     }
 
-    fun rotatePin() {
-        service?.rotatePin()
+    /** Changes the pairing code; devices paired already keep working. Works whether or not the sender runs. */
+    fun rotatePin(context: Context) {
+        val running = service
+        if (running != null) {
+            running.rotatePin()
+        } else {
+            update { it.copy(pin = PrefsPairingStore(context.applicationContext).rotatePin()) }
+        }
     }
 
-    fun forgetReceiver(peerId: String) {
-        service?.forgetReceiver(peerId)
+    /** Removes a tablet's token so that it has to enter the pairing code again; works whether or not the sender runs. */
+    fun forgetReceiver(context: Context, peerId: String) {
+        val running = service
+        if (running != null) {
+            running.forgetReceiver(peerId)
+            return
+        }
+        val store = PrefsPairingStore(context.applicationContext)
+        store.removeReceiver(peerId)
+        update { it.copy(pairedDevices = store.receivers()) }
+    }
+
+    /** Shows the tablets paired earlier; the list would stay empty until the sender runs. */
+    fun reloadPairing(context: Context) {
+        val store = PrefsPairingStore(context.applicationContext)
+        update { it.copy(pairedDevices = store.receivers(), pin = store.pin) }
     }
 
     fun disconnectPeer(peerId: String) {
