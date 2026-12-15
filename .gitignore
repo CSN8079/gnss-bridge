@@ -36,3 +36,6 @@ secrets/
 
 # Collected APKs (gradlew collectApk)
 dist/
+
+# Nested independent repository for the tablet GNSS monitor app
+gnss-monitor/
