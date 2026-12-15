@@ -1,8 +1,12 @@
 package io.github.csn8079.gnssbridge.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -36,6 +41,9 @@ import io.github.csn8079.gnssbridge.R
 import io.github.csn8079.gnssbridge.data.PairingUri
 import io.github.csn8079.gnssbridge.receiver.ReceiverPhase
 import io.github.csn8079.gnssbridge.receiver.ReceiverRuntime
+
+/** Width at which the two-column value rows of the role screens still read as pairs. */
+private val CONTENT_MAX_WIDTH = 760.dp
 
 /** Bottom navigation with one screen per destination, plus the pairing prompt. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,16 +74,20 @@ fun MainScreen() {
             }
         },
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Destination.HOME.route,
-            modifier = Modifier.padding(innerPadding),
-        ) {
-            composable(Destination.HOME.route) { HomeScreen(onOpen = navController::navigate) }
-            composable(Destination.SENDER.route) { SenderScreen() }
-            composable(Destination.RECEIVER.route) { ReceiverScreen() }
-            composable(Destination.SETTINGS.route) { SettingsScreen() }
-            composable(Destination.DIAGNOSTICS.route) { DiagnosticsScreen() }
+        // A tablet in landscape is far wider than a column of cards reads well, so the content
+        // stays centred at a comfortable width; on a phone this changes nothing.
+        Box(Modifier.padding(innerPadding).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            NavHost(
+                navController = navController,
+                startDestination = Destination.HOME.route,
+                modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH).fillMaxHeight(),
+            ) {
+                composable(Destination.HOME.route) { HomeScreen(onOpen = navController::navigate) }
+                composable(Destination.SENDER.route) { SenderScreen() }
+                composable(Destination.RECEIVER.route) { ReceiverScreen() }
+                composable(Destination.SETTINGS.route) { SettingsScreen() }
+                composable(Destination.DIAGNOSTICS.route) { DiagnosticsScreen() }
+            }
         }
     }
 

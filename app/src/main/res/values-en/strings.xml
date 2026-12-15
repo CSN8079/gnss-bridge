@@ -7,7 +7,8 @@
     <string name="nav_sender">Sender</string>
     <string name="nav_receiver">Receiver</string>
     <string name="nav_settings">Settings</string>
-    <string name="nav_diagnostics">Diagnostics</string>
+    <!-- Short enough for five tabs on a 360 dp wide screen; the page itself is titled "Diagnostics". -->
+    <string name="nav_diagnostics">Status</string>
 
     <!-- Common actions -->
     <string name="action_start">Start</string>
@@ -183,10 +184,15 @@
     <string name="label_version">Version</string>
     <string name="label_android">System</string>
     <string name="label_app_version">App version</string>
+    <string name="label_build_type">Build</string>
     <string name="label_mock_appop">Mock location grant (system record)</string>
     <string name="label_providers">Location providers</string>
     <string name="label_location_enabled">System location</string>
     <string name="label_gnss_hardware">GNSS chip</string>
+    <string name="notif_sender_paused">Ready to stream: tap to continue</string>
+    <string name="setting_autostart_background">Starting by itself after boot needs location access \"all the time\"; otherwise you will get a notification to continue after a reboot.</string>
+    <string name="action_allow">Set</string>
+    <string name="label_location_access">Location access</string>
 
     <!-- Units and values -->
     <string name="unit_meters">%1$s m</string>

@@ -23,7 +23,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // The user may have changed developer options or permissions while we were away.
+        // A sender started from the background may begin now that the app is visible, and the user
+        // may have changed developer options or permissions while we were away.
+        SenderRuntime.resumeIfNeeded(this)
         SenderRuntime.refresh(this)
         ReceiverRuntime.refresh(this)
     }

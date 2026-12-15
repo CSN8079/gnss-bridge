@@ -55,6 +55,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Runs as a foreground service of type location + connectedDevice so that GNSS keeps flowing
  * with the screen off. Restarted by the system after process death as long as the user left
  * it running ([Prefs.senderEnabled]).
+ *
+ * Started from the background, after boot or an update, it may not be given the "location" type
+ * (see [goForeground]); it then waits for the app to be opened instead of giving up.
  */
 class SenderService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -76,8 +79,14 @@ class SenderService : Service() {
     private var lastLocationEnabled = true
     private var lastNotification: String? = null
 
+    /** Alive as a foreground service, but without the location type, so not streaming yet. */
+    private var paused = false
+
     private val locationManager: LocationManager by lazy { getSystemService(LocationManager::class.java) }
     private val batteryManager: BatteryManager? by lazy { getSystemService(BatteryManager::class.java) }
+
+    /** What [goForeground] managed to get. */
+    private enum class Foreground { Granted, WithoutLocation, Refused }
 
     private val locationCallback = object : PhoneLocationSource.Callback {
         override fun onLocation(location: Location, source: Int) {
@@ -131,11 +140,16 @@ class SenderService : Service() {
 
             // START, or a sticky restart after process death (null intent).
             else -> {
-                if (!goForeground()) {
-                    stopSelf()
-                    return START_NOT_STICKY
+                when (goForeground()) {
+                    Foreground.Refused -> {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+
+                    Foreground.WithoutLocation -> pauseForLocation()
+
+                    Foreground.Granted -> if (server == null) startWork()
                 }
-                if (server == null) startWork()
             }
         }
         return START_STICKY
@@ -149,29 +163,57 @@ class SenderService : Service() {
         super.onDestroy()
     }
 
-    /** Returns false when the system refuses a foreground service right now (e.g. right after boot). */
-    private fun goForeground(): Boolean {
+    /**
+     * Becomes a foreground service, with the location type if the user's permissions allow it.
+     *
+     * Android 14+ only grants the "location" type while the app is visible or holds the location
+     * permission "all the time", because "while using the app" is a foreground-only permission.
+     * A service started from a boot broadcast or after an update is in the background, so it
+     * falls back to the connectedDevice type and waits (see [pauseForLocation]).
+     */
+    private fun goForeground(): Foreground {
+        val wantsLocation = Perms.hasFineLocation(this)
+        val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        if (wantsLocation && enterForeground(types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)) return Foreground.Granted
+        if (enterForeground(types)) return if (wantsLocation) Foreground.WithoutLocation else Foreground.Granted
+        // Android 13 and older take the types from the manifest; this is only for them.
+        return if (enterForeground(0)) Foreground.WithoutLocation else Foreground.Refused
+    }
+
+    /** Type 0 means every type the manifest declares. */
+    private fun enterForeground(type: Int): Boolean {
         val notification = Notifications.sender(this, getString(R.string.notif_sender_starting))
-        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-        if (Perms.hasFineLocation(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        try {
-            startForeground(Notifications.ID_SENDER, notification, type)
-            return true
-        } catch (e: Exception) {
-            DiagLog.w(TAG, "startForeground with type $type refused: $e")
-        }
         return try {
-            startForeground(Notifications.ID_SENDER, notification)
+            if (type == 0) startForeground(Notifications.ID_SENDER, notification) else startForeground(Notifications.ID_SENDER, notification, type)
             true
         } catch (e: Exception) {
-            DiagLog.e(TAG, "cannot become a foreground service", e)
+            DiagLog.w(TAG, "startForeground with type $type refused: ${e.message}")
             false
         }
     }
 
+    /** Keeps the service alive until the app is opened, which is the earliest streaming can begin. */
+    private fun pauseForLocation() {
+        paused = true
+        DiagLog.w(TAG, "started in the background without access to location; streaming begins once the app is opened")
+        SenderRuntime.update {
+            SenderState(
+                paused = true,
+                tcpPort = AppSettings.state.value.tcpPort,
+                pin = store.pin,
+                senderId = store.senderId,
+                pairedDevices = store.receivers(),
+            )
+        }
+        val text = getString(R.string.notif_sender_paused)
+        lastNotification = text
+        getSystemService(android.app.NotificationManager::class.java)
+            ?.notify(Notifications.ID_SENDER, Notifications.sender(this, text))
+    }
+
     private fun startWork() {
         if (!Perms.hasFineLocation(this)) {
-            DiagLog.e(TAG, "precise location permission missing; not starting")
+            DiagLog.e(TAG, "precise location permission missing (${Perms.describeLocationAccess(this)}); not starting")
             SenderRuntime.update { SenderState(error = getString(R.string.sender_error_no_precise_location)) }
             AppSettings.update { it.copy(senderEnabled = false) }
             stopSelf()
@@ -179,12 +221,14 @@ class SenderService : Service() {
         }
         val prefs = AppSettings.state.value
         AppSettings.update { it.copy(senderEnabled = true) }
+        paused = false
         startedAtMs = SystemClock.elapsedRealtime()
         rate.reset()
         lastLocationEnabled = locationManager.isLocationEnabled
         SenderRuntime.update {
             it.copy(
                 running = true,
+                paused = false,
                 error = null,
                 startedAtMs = startedAtMs,
                 tcpPort = prefs.tcpPort,
@@ -196,6 +240,7 @@ class SenderService : Service() {
             )
         }
         DiagLog.i(TAG, "sender started on port ${prefs.tcpPort}, id ${store.senderId}")
+        DiagLog.i(TAG, "location access: ${Perms.describeLocationAccess(this)}")
 
         if (prefs.senderKeepAwake) acquireWakeLock()
 
@@ -371,22 +416,28 @@ class SenderService : Service() {
         SenderRuntime.update { it.copy(bluetoothListening = false, bluetoothError = null) }
     }
 
+    /** Stops for good, as opposed to waiting; a paused sender is stopped here as well. */
     private fun stopWork(reason: String) {
-        val runningServer = server ?: return
-        peers.forEach { peer ->
-            peer.bye(reason)
-            peer.close()
+        val runningServer = server
+        if (runningServer != null) {
+            peers.forEach { peer ->
+                peer.bye(reason)
+                peer.close()
+            }
+            peers.clear()
+            ticker?.cancel()
+            ticker = null
+            locationSource?.stop()
+            locationSource = null
+            locationSettings = null
+            runningServer.stop()
+            server = null
+            stopBluetooth()
+            releaseWakeLock()
+        } else if (!paused) {
+            return
         }
-        peers.clear()
-        ticker?.cancel()
-        ticker = null
-        locationSource?.stop()
-        locationSource = null
-        locationSettings = null
-        runningServer.stop()
-        server = null
-        stopBluetooth()
-        releaseWakeLock()
+        paused = false
         AppSettings.update { it.copy(senderEnabled = false) }
         SenderRuntime.update {
             SenderState(

@@ -58,6 +58,9 @@ object Perms {
     fun hasNotifications(context: Context): Boolean =
         Build.VERSION.SDK_INT < 33 || granted(context, Manifest.permission.POST_NOTIFICATIONS)
 
+    /** "Allow all the time"; the only form of location access a service started from the background may use. */
+    fun hasBackgroundLocation(context: Context): Boolean = granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+
     fun hasBluetooth(context: Context): Boolean = granted(context, Manifest.permission.BLUETOOTH_CONNECT)
 
     fun hasCamera(context: Context): Boolean = granted(context, Manifest.permission.CAMERA)
@@ -66,17 +69,38 @@ object Perms {
         context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != false
 
     /**
-     * Android 12+ lets the user grant only "approximate" location, which hides the GPS
-     * provider from the app. In that case the fine-location op is in "foreground" mode rather
-     * than "allowed".
+     * Whether the user lets this app see precise positions, as opposed to Android 12's
+     * "approximate" only, which hides the GPS provider from the app.
+     *
+     * The app-op mode is read raw, that is without regard to whether the app is in the foreground
+     * at the moment: a "while using the app" grant is stored as a foreground-only mode, which the
+     * resolved check reports as "ignored" in the background, where a service restarted after
+     * process death and the boot receiver both run.
      */
-    // unsafeCheckOpNoThrow is the only public way to read an app op's mode without recording
+    // unsafeCheckOpRawNoThrow is the only public way to read an app op's mode without recording
     // an attribution event, which is exactly what a passive UI check should do.
     @Suppress("DEPRECATION")
     fun isPreciseLocationAllowed(context: Context): Boolean {
-        val appOps = context.getSystemService(AppOpsManager::class.java) ?: return true
-        val mode = appOps.unsafeCheckOpNoThrow("android:fine_location", Process.myUid(), context.packageName)
-        return mode == AppOpsManager.MODE_ALLOWED
+        val mode = fineLocationOp(context, raw = true)
+        return mode == AppOpsManager.MODE_ALLOWED || mode == AppOpsManager.MODE_FOREGROUND || mode == AppOpsManager.MODE_DEFAULT
+    }
+
+    /** For the diagnostics: "precise" or "approximate", with the app-op modes as the system stores and resolves them. */
+    fun describeLocationAccess(context: Context): String {
+        val verdict = if (isPreciseLocationAllowed(context)) "precise" else "approximate"
+        return "$verdict (fine location app op: stored ${fineLocationOp(context, raw = true)}, resolved ${fineLocationOp(context, raw = false)})"
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fineLocationOp(context: Context, raw: Boolean): Int {
+        val appOps = context.getSystemService(AppOpsManager::class.java) ?: return AppOpsManager.MODE_DEFAULT
+        val uid = Process.myUid()
+        val mode = if (raw) {
+            appOps.unsafeCheckOpRawNoThrow("android:fine_location", uid, context.packageName)
+        } else {
+            appOps.unsafeCheckOpNoThrow("android:fine_location", uid, context.packageName)
+        }
+        return if (mode == AppOpsManager.MODE_ERRORED) AppOpsManager.MODE_DEFAULT else mode
     }
 
     /**

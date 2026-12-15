@@ -6,8 +6,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -46,8 +48,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.csn8079.gnssbridge.R
@@ -96,9 +101,12 @@ fun SectionCard(
     }
 }
 
-/** A label with a value under it; values use a monospace font so that digits do not jitter. */
+/**
+ * A label with a value under it; values use a monospace font so that digits do not jitter.
+ * A value takes at most [maxLines] lines, the last of which is cut short with an ellipsis.
+ */
 @Composable
-fun LabeledValue(label: String, value: String, modifier: Modifier = Modifier, mono: Boolean = true) {
+fun LabeledValue(label: String, value: String, modifier: Modifier = Modifier, mono: Boolean = true, maxLines: Int = 2) {
     Column(modifier) {
         Text(
             label,
@@ -114,18 +122,18 @@ fun LabeledValue(label: String, value: String, modifier: Modifier = Modifier, mo
             } else {
                 MaterialTheme.typography.bodyLarge
             },
-            maxLines = 2,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** Two labeled values side by side. */
+/** Two labeled values side by side; each takes at most [maxLines] lines. */
 @Composable
-fun ValueRow(firstLabel: String, firstValue: String, secondLabel: String, secondValue: String) {
+fun ValueRow(firstLabel: String, firstValue: String, secondLabel: String, secondValue: String, maxLines: Int = 2) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        LabeledValue(firstLabel, firstValue, Modifier.weight(1f))
-        LabeledValue(secondLabel, secondValue, Modifier.weight(1f))
+        LabeledValue(firstLabel, firstValue, Modifier.weight(1f), maxLines = maxLines)
+        LabeledValue(secondLabel, secondValue, Modifier.weight(1f), maxLines = maxLines)
     }
 }
 
@@ -259,31 +267,47 @@ fun ScreenHeader(title: String, subtitle: String) {
 
 /** A problem the user has to act on. */
 @Composable
-fun ErrorLine(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.weight(1f),
-        )
-        if (actionLabel != null && onAction != null) TextButton(onClick = onAction) { Text(actionLabel) }
+fun ErrorLine(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) =
+    AdviceLine(text, MaterialTheme.colorScheme.error, actionLabel, onAction)
+
+/**
+ * Text with an optional button beside it. A button only stays on the same line while the text fits
+ * there as a whole; longer text takes the full width and the button moves below it, instead of
+ * squeezing the text into a narrow column.
+ */
+@Composable
+private fun AdviceLine(text: String, color: Color, actionLabel: String?, onAction: (() -> Unit)?) {
+    val style = MaterialTheme.typography.bodyMedium
+    if (actionLabel == null || onAction == null) {
+        Text(text, style = style, color = color)
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val measurer = rememberTextMeasurer()
+        val textWidth = measurer.measure(AnnotatedString(text), style, softWrap = false).size.width
+        val labelWidth = measurer.measure(AnnotatedString(actionLabel), MaterialTheme.typography.labelLarge).size.width
+        val needed = with(LocalDensity.current) { (textWidth + labelWidth).toDp() } + TEXT_BUTTON_PADDING + 12.dp
+        if (needed <= maxWidth) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(text, style = style, color = color, modifier = Modifier.weight(1f))
+                TextButton(onClick = onAction) { Text(actionLabel) }
+            }
+        } else {
+            Column {
+                Text(text, style = style, color = color)
+                TextButton(onClick = onAction, contentPadding = PaddingValues(end = 16.dp)) { Text(actionLabel) }
+            }
+        }
     }
 }
 
+/** Horizontal padding Material 3 puts inside a text button, both sides together. */
+private val TEXT_BUTTON_PADDING = 48.dp
+
 /** Advice that is not an error, optionally with a button that leads to the right settings page. */
 @Composable
-fun HintLine(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        if (actionLabel != null && onAction != null) TextButton(onClick = onAction) { Text(actionLabel) }
-    }
-}
+fun HintLine(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) =
+    AdviceLine(text, MaterialTheme.colorScheme.onSurfaceVariant, actionLabel, onAction)
 
 /** A value that can be copied with one tap, e.g. an address. */
 @Composable

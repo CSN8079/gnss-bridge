@@ -1,5 +1,6 @@
 package io.github.csn8079.gnssbridge.ui
 
+import android.Manifest
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +30,7 @@ import io.github.csn8079.gnssbridge.data.AppSettings
 import io.github.csn8079.gnssbridge.data.HostPort
 import io.github.csn8079.gnssbridge.data.Prefs
 import io.github.csn8079.gnssbridge.platform.DeviceInfo
+import io.github.csn8079.gnssbridge.platform.Perms
 import io.github.csn8079.gnssbridge.sender.SenderRuntime
 
 /** Everything the user can tune, grouped by role. */
@@ -37,6 +39,8 @@ fun SettingsScreen() {
     val context = LocalContext.current
     val prefs by AppSettings.state.collectAsStateWithLifecycle()
     val sender by SenderRuntime.state.collectAsStateWithLifecycle()
+    val permissions = rememberPermissionSnapshot()
+    val requestPermissions = rememberPermissionRequester()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -99,6 +103,13 @@ fun SettingsScreen() {
                     checked = prefs.senderAutostart,
                     onCheckedChange = { on -> AppSettings.update { it.copy(senderAutostart = on) } },
                 )
+                // Android 14+ only lets a service that starts in the background use location that is
+                // allowed "all the time"; the switch alone then only raises a notification after boot.
+                if (prefs.senderAutostart && permissions.fineLocation && !Perms.hasBackgroundLocation(context)) {
+                    HintLine(stringResource(R.string.setting_autostart_background), stringResource(R.string.action_allow)) {
+                        requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                    }
+                }
             }
         }
 

@@ -52,6 +52,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** A diagnostic value that has the whole width wraps up to this many lines rather than being cut off. */
+private const val MAX_DETAIL_LINES = 6
+
 /**
  * Subscribes to the system's location providers exactly the way a third-party app would.
  * Whatever shows up here is what a navigation app on this device gets, which is the most
@@ -190,9 +193,15 @@ fun DiagnosticsScreen() {
             }
             SectionCard(title = stringResource(R.string.diag_environment)) {
                 ValueRow(stringResource(R.string.label_device), DeviceInfo.model, stringResource(R.string.label_android), "${DeviceInfo.androidVersion} (API ${DeviceInfo.sdkInt})")
-                ValueRow(stringResource(R.string.label_app_version), BuildConfig.VERSION_NAME, stringResource(R.string.label_mock_appop), permissions.mockAppSelected?.toString() ?: "unknown")
-                ValueRow(stringResource(R.string.label_providers), providers, stringResource(R.string.label_location_enabled), permissions.locationEnabled.toString())
-                ValueRow(stringResource(R.string.label_addresses), sender.addresses.joinToString("  "), stringResource(R.string.label_gnss_hardware), DeviceInfo.gnssCapabilities(context)?.toString() ?: "unknown")
+                ValueRow(stringResource(R.string.label_app_version), "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", stringResource(R.string.label_build_type), BuildConfig.BUILD_TYPE)
+                // Long values: beside another column they would be cut off on a phone, and these
+                // are the ones a bug report needs whole.
+                ValueRow(stringResource(R.string.label_providers), providers, stringResource(R.string.label_location_enabled), permissions.locationEnabled.toString(), maxLines = MAX_DETAIL_LINES)
+                ValueRow(stringResource(R.string.label_gnss_hardware), DeviceInfo.gnssCapabilities(context)?.toString() ?: "unknown", stringResource(R.string.label_mock_appop), permissions.mockAppSelected?.toString() ?: "unknown")
+                LabeledValue(stringResource(R.string.label_location_access), Perms.describeLocationAccess(context), Modifier.fillMaxWidth(), maxLines = MAX_DETAIL_LINES)
+                // No address to offer while the sender is stopped, e.g. on a tablet that only receives.
+                val addresses = sender.addresses.joinToString("  ")
+                LabeledValue(stringResource(R.string.label_addresses), addresses.ifEmpty { stringResource(R.string.value_none) }, Modifier.fillMaxWidth(), maxLines = MAX_DETAIL_LINES)
             }
         }
 
@@ -242,7 +251,8 @@ private fun ReadbackRow(provider: String, sample: LocationReadback.Sample, now: 
                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             )
             Text(
-                stringResource(R.string.diag_readback_detail, formatMeters(sample.accuracyM), formatAge(now - sample.receivedAtMs)),
+                // A sample can arrive between two ticks of the interface clock; it is not from the future.
+                stringResource(R.string.diag_readback_detail, formatMeters(sample.accuracyM), formatAge((now - sample.receivedAtMs).coerceAtLeast(0L))),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -281,6 +291,7 @@ private fun share(context: Context, text: String) {
 private fun diagnosticsText(sender: SenderState, receiver: ReceiverState): String = buildString {
     appendLine("GNSS Bridge ${BuildConfig.VERSION_NAME} diagnostics")
     appendLine("device=${DeviceInfo.model} android=${DeviceInfo.androidVersion} sdk=${DeviceInfo.sdkInt}")
+    appendLine("app=${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}")
     appendLine("sender running=${sender.running} listening=${sender.tcpListening} peers=${sender.peers.size} fixes=${sender.fixesTotal} addresses=${sender.addresses}")
     appendLine("receiver running=${receiver.running} phase=${receiver.phase} sender=${receiver.senderName} injected=${receiver.injectedFixes} mock=${receiver.mockReady} error=${receiver.mockError}")
     appendLine("--- log ---")

@@ -53,10 +53,11 @@ fun SenderScreen() {
     var showQr by rememberSaveable { mutableStateOf(false) }
     var preciseHint by remember { mutableStateOf(false) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         when {
-            // Declined: the permission checklist on the home tab explains what to do.
-            grants[Manifest.permission.ACCESS_FINE_LOCATION] != true -> Unit
+            // Declined entirely: the permission checklist on the home tab explains what to do.
+            !Perms.hasCoarseLocation(context) -> Unit
+            // "Approximate" alone hides the satellites; the hint says so instead of nothing happening.
             !Perms.isPreciseLocationAllowed(context) -> preciseHint = true
             else -> SenderRuntime.start(context)
         }

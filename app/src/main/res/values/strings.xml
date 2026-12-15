@@ -182,10 +182,15 @@
     <string name="label_version">版本</string>
     <string name="label_android">系统</string>
     <string name="label_app_version">应用版本</string>
+    <string name="label_build_type">构建类型</string>
     <string name="label_mock_appop">模拟位置授权（系统记录）</string>
     <string name="label_providers">定位提供者</string>
     <string name="label_location_enabled">系统定位开关</string>
     <string name="label_gnss_hardware">卫星定位芯片</string>
+    <string name="notif_sender_paused">等待恢复：点按这里开始传输定位</string>
+    <string name="setting_autostart_background">开机后自行启动需要把定位权限设为“始终允许”，否则开机后只会在通知栏提示你点一下继续。</string>
+    <string name="action_allow">去设置</string>
+    <string name="label_location_access">定位权限</string>
 
     <!-- Units and values -->
     <string name="unit_meters">%1$s m</string>

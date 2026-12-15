@@ -30,6 +30,8 @@ data class SenderPeer(
 /** Immutable snapshot of the sender (phone) role. */
 data class SenderState(
     val running: Boolean = false,
+    /** Started from the background without access to location; streaming begins once the app is opened. */
+    val paused: Boolean = false,
     /** Fatal problem that stopped the sender, or a non-fatal one such as a busy port. */
     val error: String? = null,
     val locationEnabled: Boolean = true,
@@ -98,6 +100,14 @@ object SenderRuntime {
     /** Safe to call whether or not the service is alive: an idle service just stops itself again. */
     fun stop(context: Context) {
         context.startService(Intent(context, SenderService::class.java).setAction(Actions.STOP))
+    }
+
+    /**
+     * Lets a sender that was started in the background begin streaming, which Android only allows
+     * once the app is visible. Called whenever the app comes to the foreground.
+     */
+    fun resumeIfNeeded(context: Context) {
+        if (service != null && _state.value.paused) start(context)
     }
 
     /** Re-applies settings after they were edited or the app came back to the foreground. No-op while stopped. */

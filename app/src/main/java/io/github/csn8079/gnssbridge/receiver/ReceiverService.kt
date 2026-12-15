@@ -1,5 +1,6 @@
 package io.github.csn8079.gnssbridge.receiver
 
+import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -237,23 +238,28 @@ class ReceiverService : Service() {
     /** Returns false when the system refuses a foreground service right now (e.g. right after boot). */
     private fun goForeground(): Boolean {
         val notification = Notifications.receiver(this, getString(R.string.notif_receiver_starting))
-        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         // The receiver does not read location itself; the "location" type is only claimed when
-        // the permission happens to be granted, because Android 14 refuses it otherwise.
-        if (Perms.hasFineLocation(this)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        try {
-            startForeground(Notifications.ID_RECEIVER, notification, type)
-            return true
-        } catch (e: Exception) {
-            DiagLog.w(TAG, "startForeground with type $type refused: $e")
-        }
-        return try {
+        // the permission happens to be granted, because Android 14 refuses it otherwise. And when
+        // the service starts in the background (after boot), "while using the app" does not cover
+        // it yet, so the location type is left out rather than failing the whole start.
+        if (Perms.hasFineLocation(this) && enterForeground(notification, types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)) return true
+        if (enterForeground(notification, types)) return true
+        // Android 13 and older take the types from the manifest; this is only for them.
+        return enterForeground(notification, 0)
+    }
+
+    /** Type 0 means every type the manifest declares. */
+    private fun enterForeground(notification: Notification, type: Int): Boolean = try {
+        if (type == 0) {
             startForeground(Notifications.ID_RECEIVER, notification)
-            true
-        } catch (e: Exception) {
-            DiagLog.e(TAG, "cannot become a foreground service", e)
-            false
+        } else {
+            startForeground(Notifications.ID_RECEIVER, notification, type)
         }
+        true
+    } catch (e: Exception) {
+        DiagLog.w(TAG, "startForeground with type $type refused: ${e.message}")
+        false
     }
 
     private fun startWork() {
@@ -406,6 +412,8 @@ class ReceiverService : Service() {
                 )
             }
             if (!injector.isReady && now - lastRegisterAttemptMs > RETRY_REGISTER_MS) ensureMockProviders()
+            // The sender measures its own round trip; this keeps the receiver's figure on the tablet current.
+            current?.ping()
             updateNotification()
         }
     }

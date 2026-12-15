@@ -15,17 +15,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.common.BitMatrix
 import io.github.csn8079.gnssbridge.R
+import io.github.csn8079.gnssbridge.data.ReadableQr
 
-/** Renders [content] as a QR code using zxing-core's pure-Kotlin encoder; falls back to the raw text. */
+/** Renders [content] as a QR code that zxing's scanner (the tablet's) is known to read; falls back to the raw text. */
 @Composable
 fun QrCode(content: String, size: Dp = 240.dp) {
     val sizePx = with(LocalDensity.current) { size.roundToPx() }
-    val bitmap = remember(content, sizePx) { encodeQr(content, sizePx) }
+    val bitmap = remember(content, sizePx) { ReadableQr.encode(content)?.let { render(it, sizePx) } }
     if (bitmap != null) {
         Image(
             bitmap = bitmap.asImageBitmap(),
@@ -37,23 +35,22 @@ fun QrCode(content: String, size: Dp = 240.dp) {
     }
 }
 
-private fun encodeQr(content: String, sizePx: Int): Bitmap? = try {
-    val hints = mapOf(
-        EncodeHintType.MARGIN to 2,
-        EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-        EncodeHintType.CHARACTER_SET to "UTF-8",
-    )
-    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-    val pixels = IntArray(sizePx * sizePx)
-    var index = 0
-    for (y in 0 until sizePx) {
-        for (x in 0 until sizePx) {
-            pixels[index++] = if (matrix.get(x, y)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+/** Whole pixels per module, centred, the way zxing's own writer used to do it for us. */
+private fun render(matrix: BitMatrix, sizePx: Int): Bitmap {
+    val modules = matrix.width
+    val multiple = (sizePx / modules).coerceAtLeast(1)
+    val padding = (sizePx - modules * multiple) / 2
+    val pixels = IntArray(sizePx * sizePx) { 0xFFFFFFFF.toInt() }
+    for (my in 0 until modules) {
+        for (mx in 0 until modules) {
+            if (!matrix.get(mx, my)) continue
+            for (line in 0 until multiple) {
+                val from = (padding + my * multiple + line) * sizePx + padding + mx * multiple
+                pixels.fill(0xFF000000.toInt(), from, from + multiple)
+            }
         }
     }
-    createBitmap(sizePx, sizePx).apply {
+    return createBitmap(sizePx, sizePx).apply {
         setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
     }
-} catch (_: Exception) {
-    null
 }
