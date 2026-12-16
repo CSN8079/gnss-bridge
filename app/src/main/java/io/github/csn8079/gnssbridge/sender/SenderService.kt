@@ -2,9 +2,13 @@ package io.github.csn8079.gnssbridge.sender
 
 import android.app.NotificationManager
 import android.app.Service
-import android.os.BatteryManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.PowerManager
+import androidx.annotation.VisibleForTesting
 import android.content.pm.ServiceInfo
 import android.location.GnssStatus
 import android.location.Location
@@ -78,7 +82,15 @@ class SenderService : Service() {
 
     private var locationSource: PhoneLocationSource? = null
     private var locationSettings: PhoneLocationSource.Settings? = null
+
+    /** Whether GPS is registered right now; see [syncLocation]. */
+    private var locationRunning = false
+    private var screenOn = true
+    private var screenReceiver: BroadcastReceiver? = null
     private var ticker: Job? = null
+    private var tickIntervalMs = TICK_MS
+    private var lastBluetoothAttemptMs = 0L
+    private var lastAddressesAtMs = 0L
 
     /** The wake lock and the Wi-Fi lock, leased; see [KeepAwake]. */
     private val keepAwake = KeepAwake(this, "sender")
@@ -92,6 +104,7 @@ class SenderService : Service() {
 
     private val locationManager: LocationManager by lazy { getSystemService(LocationManager::class.java) }
     private val batteryManager: BatteryManager? by lazy { getSystemService(BatteryManager::class.java) }
+    private val powerManager: PowerManager? by lazy { getSystemService(PowerManager::class.java) }
 
     /** What [goForeground] managed to get. */
     private enum class Foreground { Granted, WithoutLocation, Refused }
@@ -161,6 +174,17 @@ class SenderService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    /**
+     * The user closed the app from the recent-apps screen. That is how people stop something on
+     * most phones, so it stops the sender for good instead of leaving it streaming unseen.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        DiagLog.i(TAG, "app swiped away; stopping")
+        stopWork(getString(R.string.log_stopped_by_user))
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -258,14 +282,16 @@ class SenderService : Service() {
                 pin = store.pin,
                 senderId = store.senderId,
                 pairedDevices = store.receivers(),
-                addresses = NetUtil.serviceAddresses().map { address -> NetUtil.describe(address.address, prefs.tcpPort) },
                 locationEnabled = lastLocationEnabled,
             )
         }
         DiagLog.i(TAG, "sender started on port ${prefs.tcpPort}, id ${store.senderId}")
         DiagLog.i(TAG, "location access: ${Perms.describeLocationAccess(this)}")
+        publishAddresses()
 
-        if (prefs.senderKeepAwake) keepAwake.acquire(WAKE_LOCK_LEASE_MS)
+        syncKeepAwake()
+        screenOn = powerManager?.isInteractive != false
+        watchScreen()
 
         val newServer = SenderServer(prefs.tcpPort, store.senderId, store.senderName, scope, ::handleLink)
         server = newServer
@@ -282,8 +308,53 @@ class SenderService : Service() {
         }
 
         if (prefs.senderBluetooth) startBluetooth()
-        startLocation(prefs)
+        syncLocation()
         ticker = scope.launch { tickerLoop() }
+    }
+
+    /**
+     * Registers for GPS only when a fix can be of use: a receiver is listening, or the user is
+     * looking at the app. A sender left running with the screen off and nobody connected would
+     * otherwise keep the chipset searching the sky all day, which is the most expensive thing
+     * this app does. The first fix after a receiver connects then takes a few seconds longer.
+     */
+    private fun syncLocation() {
+        val wanted = peers.isNotEmpty() || screenOn
+        if (wanted == locationRunning) return
+        if (wanted) {
+            startLocation(AppSettings.state.value)
+            locationRunning = true
+        } else {
+            DiagLog.i(TAG, "no receiver and screen off; GPS on standby")
+            locationSource?.stop()
+            locationRunning = false
+        }
+    }
+
+    /**
+     * The wake lock and the Wi-Fi lock cost battery for as long as they are held, so they are
+     * held only while a receiver is actually streaming. A sender that is merely waiting for a
+     * tablet lets the phone sleep.
+     */
+    private fun syncKeepAwake() {
+        if (AppSettings.state.value.senderKeepAwake && peers.isNotEmpty()) keepAwake.acquire(WAKE_LOCK_LEASE_MS) else keepAwake.release()
+    }
+
+    private fun watchScreen() {
+        if (screenReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val on = powerManager?.isInteractive != false
+                if (on != screenOn) {
+                    DiagLog.i(TAG, "screen switched ${if (on) "on" else "off"}")
+                    screenOn = on
+                    syncLocation()
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        screenReceiver = receiver
     }
 
     private fun startLocation(prefs: Prefs) {
@@ -303,6 +374,7 @@ class SenderService : Service() {
      */
     private fun startBluetooth() {
         if (btAcceptor != null) return
+        lastBluetoothAttemptMs = SystemClock.elapsedRealtime()
         try {
             if (!Perms.hasBluetooth(this)) throw SecurityException("BLUETOOTH_CONNECT not granted")
             val adapter = BtProfile.adapter(this) ?: return unavailable(getString(R.string.sender_error_bluetooth_unsupported))
@@ -348,6 +420,8 @@ class SenderService : Service() {
             is SenderSession.Event.Established -> {
                 val session = event.session
                 peers += session
+                syncKeepAwake()
+                syncLocation()
                 store.touchPeer(onSenderSide = true, peerId = session.peerId)
                 DiagLog.i(TAG, "receiver connected: ${session.peerName} via ${session.linkDescription}")
                 // Give the tablet an immediate position instead of waiting for the next fix.
@@ -360,6 +434,8 @@ class SenderService : Service() {
             is SenderSession.Event.Closed -> {
                 val session = event.session
                 peers -= session
+                syncKeepAwake()
+                syncLocation()
                 // Where the stream stopped says why: with the screen off the Wi-Fi chip may doze
                 // and stop passing traffic for the tablets on the hotspot.
                 DiagLog.i(TAG, "receiver disconnected: ${session.peerName} (${event.reason ?: "closed"}); ${DeviceInfo.surroundings(this)}")
@@ -387,16 +463,18 @@ class SenderService : Service() {
     private suspend fun tickerLoop() {
         var tick = 0
         while (scope.isActive) {
-            delay(TICK_MS)
+            // With nobody listening nothing here is urgent, so the phone gets longer between ticks.
+            tickIntervalMs = if (peers.isEmpty()) IDLE_TICK_MS else TICK_MS
+            delay(tickIntervalMs)
             tick++
             val tickedAt = SystemClock.elapsedRealtime()
             // A tick this late means the process was not running in between: frozen by the system,
             // or the device asleep. No fix left the phone during that time.
-            if (lastTickAtMs != 0L && tickedAt - lastTickAtMs > TICK_MS * STALL_TICKS) {
+            if (lastTickAtMs != 0L && tickedAt - lastTickAtMs > tickIntervalMs * STALL_TICKS) {
                 DiagLog.w(TAG, "process stood still for ${(tickedAt - lastTickAtMs) / 1000} s; ${DeviceInfo.surroundings(this)}")
             }
             lastTickAtMs = tickedAt
-            if (AppSettings.state.value.senderKeepAwake) keepAwake.renew(WAKE_LOCK_LEASE_MS)
+            keepAwake.renew(WAKE_LOCK_LEASE_MS)
             val enabled = try {
                 locationManager.isLocationEnabled
             } catch (_: Exception) {
@@ -405,11 +483,11 @@ class SenderService : Service() {
             if (enabled != lastLocationEnabled) {
                 DiagLog.i(TAG, "system location switched to ${if (enabled) "on" else "off"}")
                 // Android drops GPS registrations when the master location switch is turned off.
-                if (enabled) locationSettings?.let { restartLocation(it) }
+                if (enabled && locationRunning) locationSettings?.let { restartLocation(it) }
                 lastLocationEnabled = enabled
             }
             // The channel comes up by itself once Bluetooth is on or the permission covers the background.
-            if (btAcceptor == null && tick % BLUETOOTH_RETRY_TICKS == 0 && AppSettings.state.value.senderBluetooth) startBluetooth()
+            if (btAcceptor == null && tickedAt - lastBluetoothAttemptMs >= BLUETOOTH_RETRY_MS && AppSettings.state.value.senderBluetooth) startBluetooth()
             val now = SystemClock.elapsedRealtime()
             val status = Status(
                 batteryPct = batteryPercent(),
@@ -430,18 +508,29 @@ class SenderService : Service() {
             SenderRuntime.update {
                 it.copy(
                     locationEnabled = enabled,
-                    addresses = NetUtil.serviceAddresses().map { address -> NetUtil.describe(address.address, it.tcpPort) },
                     peers = peerViews(),
                     fixRateHz = rate.rate(now),
                     pairingPausedForMs = pinThrottle.pausedForMs(),
                 )
             }
+            if (peers.isNotEmpty() && tickedAt - lastAddressesAtMs >= ADDRESS_REFRESH_MS) publishAddresses()
             updateNotification()
         }
     }
 
     private fun restartLocation(settings: PhoneLocationSource.Settings) {
         locationSource?.start(settings.intervalMs, settings.includeNetwork, settings.forwardNmea, locationCallback)
+    }
+
+    /** For tests: whether the wake lock and the Wi-Fi lock are held right now. */
+    @VisibleForTesting
+    internal fun holdingLocks(): Pair<Boolean, Boolean> = keepAwake.isHeld to keepAwake.isHoldingWifi
+
+    /** The addresses a tablet can reach this phone on; they change when a hotspot or Wi-Fi comes and goes. */
+    private fun publishAddresses() {
+        val port = AppSettings.state.value.tcpPort
+        SenderRuntime.update { it.copy(addresses = NetUtil.serviceAddresses().map { address -> NetUtil.describe(address.address, port) }) }
+        lastAddressesAtMs = SystemClock.elapsedRealtime()
     }
 
     /** Re-reads the preferences; called when the user edits settings or returns to the app. */
@@ -453,10 +542,12 @@ class SenderService : Service() {
             active.includeNetwork != prefs.senderIncludeNetwork ||
             active.forwardNmea != prefs.senderForwardNmea
         ) {
-            startLocation(prefs)
+            if (locationRunning) startLocation(prefs) else locationSettings = PhoneLocationSource.Settings(prefs.senderIntervalMs, prefs.senderIncludeNetwork, prefs.senderForwardNmea)
         }
         if (prefs.senderBluetooth) startBluetooth() else stopBluetooth()
-        if (prefs.senderKeepAwake) keepAwake.acquire(WAKE_LOCK_LEASE_MS) else keepAwake.release()
+        syncKeepAwake()
+        syncLocation()
+        publishAddresses()
         SenderRuntime.update { it.copy(pairedDevices = store.receivers(), pin = store.pin) }
     }
 
@@ -482,6 +573,7 @@ class SenderService : Service() {
             locationSource?.stop()
             locationSource = null
             locationSettings = null
+            locationRunning = false
             runningServer.stop()
             server = null
             stopBluetooth()
@@ -489,6 +581,8 @@ class SenderService : Service() {
         } else if (!paused) {
             return
         }
+        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenReceiver = null
         paused = false
         AppSettings.update { it.copy(senderEnabled = false) }
         SenderRuntime.update {
@@ -575,13 +669,19 @@ class SenderService : Service() {
     private companion object {
         const val TAG = "sender"
         const val TICK_MS = 2_000L
+
+        /** Ticks while no receiver is connected. */
+        const val IDLE_TICK_MS = 6_000L
         const val RATE_WINDOW_MS = 5_000L
         const val NMEA_TAIL = 12
         const val MAX_PEERS = 8
         const val WAKE_LOCK_LEASE_MS = 10 * 60_000L
 
-        /** Ticks between attempts to bring the Bluetooth channel up; one tick is two seconds. */
-        const val BLUETOOTH_RETRY_TICKS = 5
+        /** Time between attempts to bring the Bluetooth channel up. */
+        const val BLUETOOTH_RETRY_MS = 10_000L
+
+        /** How often the addresses are read again, for a hotspot switched on while streaming. */
+        const val ADDRESS_REFRESH_MS = 30_000L
 
         /** Ticks the loop may be late by before that is taken as a sign the process was frozen. */
         const val STALL_TICKS = 3

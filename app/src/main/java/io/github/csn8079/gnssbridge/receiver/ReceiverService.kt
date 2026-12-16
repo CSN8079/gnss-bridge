@@ -3,6 +3,7 @@ package io.github.csn8079.gnssbridge.receiver
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
+import androidx.annotation.VisibleForTesting
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.LocationManager
@@ -153,6 +154,7 @@ class ReceiverService : Service() {
                     pairedSenders = store.senders(),
                 )
             }
+            syncKeepAwake()
             ensureMockProviders()
         }
 
@@ -201,6 +203,7 @@ class ReceiverService : Service() {
                     it
                 }
             }
+            syncKeepAwake()
         }
     }
 
@@ -241,6 +244,17 @@ class ReceiverService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    /**
+     * The user closed the app from the recent-apps screen. That is how people stop something on
+     * most tablets, so it stops the receiver for good instead of leaving it running unseen.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        DiagLog.i(TAG, "app swiped away; stopping")
+        stopWork(getString(R.string.log_stopped_by_user))
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -285,7 +299,7 @@ class ReceiverService : Service() {
         rate.reset()
         pinDismissed = false
         acquireMulticastLock()
-        if (AppSettings.state.value.receiverKeepAwake) keepAwake.acquire(KEEP_AWAKE_LEASE_MS)
+        syncKeepAwake()
         watchNetwork()
         ReceiverRuntime.update {
             it.copy(
@@ -421,16 +435,19 @@ class ReceiverService : Service() {
 
     private suspend fun tickerLoop() {
         while (scope.isActive) {
-            delay(TICK_MS)
+            // Connected, the tick keeps the round trip and the "signal lost" check current; while
+            // looking for the phone nothing here is urgent, so the tablet gets longer between ticks.
+            val interval = if (ReceiverRuntime.state.value.phase == ReceiverPhase.CONNECTED) TICK_MS else IDLE_TICK_MS
+            delay(interval)
             val now = SystemClock.elapsedRealtime()
             // A tick this late means the process was not running in between: frozen by the system,
             // or the device asleep. During that time no ping went out, which is worth knowing when
             // the phone then reports silence.
-            if (lastTickAtMs != 0L && now - lastTickAtMs > TICK_MS * STALL_TICKS) {
+            if (lastTickAtMs != 0L && now - lastTickAtMs > interval * STALL_TICKS) {
                 DiagLog.w(TAG, "process stood still for ${(now - lastTickAtMs) / 1000} s; ${DeviceInfo.surroundings(this)}")
             }
             lastTickAtMs = now
-            if (AppSettings.state.value.receiverKeepAwake) keepAwake.renew(KEEP_AWAKE_LEASE_MS)
+            keepAwake.renew(KEEP_AWAKE_LEASE_MS)
             val prefs = AppSettings.state.value
             val before = ReceiverRuntime.state.value
             val stale = before.phase == ReceiverPhase.CONNECTED && before.lastFixAtMs != 0L && now - before.lastFixAtMs > prefs.staleAfterMs
@@ -485,9 +502,23 @@ class ReceiverService : Service() {
     /** Re-reads the preferences; called when the user edits settings or returns to the app. */
     private fun applySettings() {
         ensureMockProviders()
-        if (AppSettings.state.value.receiverKeepAwake) keepAwake.acquire(KEEP_AWAKE_LEASE_MS) else keepAwake.release()
+        syncKeepAwake()
         ReceiverRuntime.update { it.copy(pairedSenders = store.senders()) }
     }
+
+    /**
+     * The wake lock and the Wi-Fi lock cost battery for as long as they are held, so they are
+     * held only while a phone is actually streaming. A receiver that is merely looking for one
+     * lets the tablet sleep.
+     */
+    private fun syncKeepAwake() {
+        val streaming = ReceiverRuntime.state.value.phase == ReceiverPhase.CONNECTED
+        if (AppSettings.state.value.receiverKeepAwake && streaming) keepAwake.acquire(KEEP_AWAKE_LEASE_MS) else keepAwake.release()
+    }
+
+    /** For tests: whether the wake lock and the Wi-Fi lock are held right now. */
+    @VisibleForTesting
+    internal fun holdingLocks(): Pair<Boolean, Boolean> = keepAwake.isHeld to keepAwake.isHoldingWifi
 
     /** Suspends until the user answers the pairing prompt; null means "give up". */
     private suspend fun requestPin(attempt: Int): String? {
@@ -665,6 +696,9 @@ class ReceiverService : Service() {
     private companion object {
         const val TAG = "receiver"
         const val TICK_MS = 1_000L
+
+        /** Ticks while no phone is connected. */
+        const val IDLE_TICK_MS = 3_000L
         const val SMOOTH_POLL_MS = 500L
 
         /**

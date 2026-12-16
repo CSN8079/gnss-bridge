@@ -45,9 +45,9 @@ object Notifications {
      * Whether the status notification [id] is on screen. Null when the system will not show it
      * anyway, because the user switched notifications off for the app or for its channel.
      *
-     * The roles' services ask this every tick: some systems let the user clear even an ongoing
-     * notification, or clear it for them, and the notification is the only sign outside the app
-     * that a role is running.
+     * The roles' services ask this every tick: some systems clear even an ongoing notification
+     * for the user, and the notification is the only sign outside the app that a role is running.
+     * A dismissal by the user is different and is answered by stopping the role, see [build].
      */
     fun isShown(context: Context, id: Int): Boolean? {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return null
@@ -64,13 +64,18 @@ object Notifications {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             flags,
         )
-        val stop = PendingIntent.getService(context, id, Intent(context, service).setAction(Actions.STOP), flags)
+        val stop = Intent(context, service).setAction(Actions.STOP)
+        // Swiping the notification away is how many people switch something off. On systems that
+        // let them do that to an ongoing notification it would otherwise come straight back, the
+        // service never having been told; so a dismissal stops the role, like the button does.
+        val dismissed = PendingIntent.getService(context, id + 1, stop, flags)
         return Notification.Builder(context, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_gnss)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
+            .setDeleteIntent(dismissed)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
@@ -80,7 +85,7 @@ object Notifications {
                 Notification.Action.Builder(
                     Icon.createWithResource(context, R.drawable.ic_stat_stop),
                     context.getString(R.string.action_stop),
-                    stop,
+                    PendingIntent.getService(context, id, stop, flags),
                 ).build(),
             )
             .build()

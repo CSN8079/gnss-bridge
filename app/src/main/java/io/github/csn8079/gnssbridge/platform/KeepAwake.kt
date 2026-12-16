@@ -20,6 +20,9 @@ class KeepAwake(private val context: Context, private val name: String) {
 
     val isHeld: Boolean get() = wakeLock?.isHeld == true
 
+    /** Whether the Wi-Fi lock is held; unlike the wake lock it has no lease. */
+    val isHoldingWifi: Boolean get() = wifiLock?.isHeld == true
+
     /** Takes both locks; the wake lock for [leaseMs], which [renew] extends. */
     fun acquire(leaseMs: Long) {
         if (wakeLock == null) {

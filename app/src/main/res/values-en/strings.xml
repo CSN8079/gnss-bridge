@@ -251,9 +251,9 @@
     <string name="setting_bluetooth_channel">Enable Bluetooth channel</string>
     <string name="setting_bluetooth_channel_summary">Lets a tablet connect over Bluetooth instead of Wi-Fi. Needs the \"nearby devices\" permission; pair the two devices in the system Bluetooth settings first.</string>
     <string name="setting_keep_awake">Keep running with the screen off</string>
-    <string name="setting_keep_awake_summary">Prevents the phone from sleeping after the screen turns off, so the stream stays continuous. Uses more battery.</string>
+    <string name="setting_keep_awake_summary">Keeps the phone awake while a tablet is receiving, so the stream stays continuous. Only active while a tablet is connected.</string>
     <string name="setting_keep_awake_receiver">Keep running with the screen off</string>
-    <string name="setting_keep_awake_receiver_summary">Keeps Wi-Fi from dozing after the screen turns off, so the phone stays connected and the position is current when the screen comes back. Uses more battery.</string>
+    <string name="setting_keep_awake_receiver_summary">Keeps Wi-Fi from dozing while a phone is streaming, so it stays connected. Only active while connected.</string>
     <string name="setting_autostart_sender">Start the sender after boot</string>
     <string name="setting_autostart_receiver">Start the receiver after boot</string>
     <string name="setting_autostart_summary">Resumes after a reboot if it was running before.</string>

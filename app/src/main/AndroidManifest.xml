@@ -69,7 +69,7 @@
             </intent-filter>
         </activity>
 
-        <!-- stopWithTask=false: swiping the app away must not end navigation on the tablet. -->
+        <!-- stopWithTask=false: the roles stop themselves in an orderly way from onTaskRemoved. -->
         <service
             android:name=".sender.SenderService"
             android:exported="false"

@@ -249,9 +249,9 @@
     <string name="setting_bluetooth_channel">开启蓝牙通道</string>
     <string name="setting_bluetooth_channel_summary">让平板通过蓝牙连接，不依赖 Wi-Fi。需要「附近设备」权限，两台设备要先在系统蓝牙设置里配对。</string>
     <string name="setting_keep_awake">熄屏时保持运行</string>
-    <string name="setting_keep_awake_summary">阻止手机在熄屏后休眠，保证定位连续。更耗电。</string>
+    <string name="setting_keep_awake_summary">平板接收期间不让手机休眠，保证定位连续。只在有平板连接时生效。</string>
     <string name="setting_keep_awake_receiver">熄屏时保持运行</string>
-    <string name="setting_keep_awake_receiver_summary">熄屏后保持 Wi-Fi 不断线，连着的手机不会掉线，点亮屏幕时位置是最新的。更耗电。</string>
+    <string name="setting_keep_awake_receiver_summary">接收期间保持 Wi-Fi 不断线，连着的手机不会掉线。只在连上手机后生效。</string>
     <string name="setting_autostart_sender">开机自动启动发送端</string>
     <string name="setting_autostart_receiver">开机自动启动接收端</string>
     <string name="setting_autostart_summary">上次退出时仍在运行，则开机后自动恢复。</string>
