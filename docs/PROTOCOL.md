@@ -152,6 +152,26 @@ pinProof    = HMAC-SHA256(K_pin, 配对码的 UTF-8 字节)
 
 `u8 count`，然后每颗卫星 16 字节：`u16 svid` · `u8 constellation`（与 `GnssStatus` 的常量一致）· `f32 cn0DbHz` · `f32 elevationDeg` · `f32 azimuthDeg` · `u8 flags`（位 0 用于定位，位 1 有星历，位 2 有历书）。
 
+### 附带数据（注入定位的 extras）
+
+接收端注入到系统里的每个 `Location`，除了通常的 `satellites`（用于定位的卫星数）之外，还在 `extras` 里带上以下键。平板上任何有定位权限的应用（例如 [GNSS状态](https://github.com/CSN8079/gnss-monitor)）都能从系统定位里直接读到，不必再向手机开一条连接。
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `gb.v` | int | 版本，目前为 1。读取方遇到不认识的版本，应忽略其余全部键 |
+| `gb.rtt` | int | 接收端到手机的往返延迟，毫秒；未知时省略 |
+| `gb.bat` | int | 手机电量百分比，`-1` 表示未知 |
+| `gb.chg` | boolean | 手机是否在充电 |
+| `gb.loc` | boolean | 手机的定位开关是否打开 |
+| `gb.ttff` | long | 手机端首次定位用时，毫秒 |
+| `gb.up` | long | 发送端已运行时长，毫秒 |
+| `gb.suu` / `gb.suv` | int | 用于定位 / 可见的卫星数（来自 STATUS） |
+| `gb.rate` | int | 手机的定位频率，单位 0.01 Hz |
+| `gb.sv.id` `gb.sv.c` `gb.sv.cn0` `gb.sv.el` `gb.sv.az` `gb.sv.f` | int[] | 最近一份 SATS 的平行数组：编号、星座、C/N₀×100（dBHz）、仰角×100、方位角×100（度）、标志位（与 SATS 相同）。`Int.MIN_VALUE` 表示未知。超过 10 秒没有收到新的 SATS 时，这组数组不再附带 |
+| `gb.nmea` | String[] | 自上一个注入的定位以来收到的 NMEA 语句（最多 120 条）。**必须用 `getStringArray` 读取**，`getStringArrayList` 对它会返回 null |
+
+状态类的键在收到过 STATUS 之后才会出现；卫星数组为空时不附带。平滑增强产生的推算定位同样带有这些数据，所以定位频率高于 1 Hz 时，每个定位的 `extras` 都是一样的最新快照。
+
 ### PING / PONG
 
 `u64 nonce`：发送方填自己的 `System.nanoTime()`，对方原样带回，用来测往返延迟。数据阶段由发送端每 2 秒发一次；配对期间由接收端发送。

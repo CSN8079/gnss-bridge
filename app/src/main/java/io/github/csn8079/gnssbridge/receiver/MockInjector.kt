@@ -126,8 +126,11 @@ class MockInjector(private val context: Context) {
      *
      * [latencyMs] is the measured round-trip time to the phone; half of it plus the age the
      * phone reported is how stale the fix already is.
+     *
+     * [extras] supplies what [LocationExtras] has gathered (see [LocationExtrasBuffer]). It is
+     * only asked when the location is about to go out, so a refused injection consumes nothing.
      */
-    fun inject(fix: Fix, latencyMs: Long): Boolean {
+    fun inject(fix: Fix, latencyMs: Long, extras: () -> Bundle? = { null }): Boolean {
         val provider = providerNameFor(fix.source)
         val nowElapsedNs = SystemClock.elapsedRealtimeNanos()
         val ageMs = (fix.ageMs + latencyMs / 2).coerceIn(0L, MAX_AGE_MS)
@@ -139,7 +142,7 @@ class MockInjector(private val context: Context) {
             val utcMs = (System.currentTimeMillis() - ageMs).coerceAtLeast((lastUtcMs[provider] ?: Long.MIN_VALUE) + 1)
             lastElapsedNs[provider] = elapsedNs
             lastUtcMs[provider] = utcMs
-            val location = buildLocation(provider, fix, utcMs, elapsedNs)
+            val location = buildLocation(provider, fix, utcMs, elapsedNs, extras())
             try {
                 locationManager.setTestProviderLocation(provider, location)
                 true
@@ -152,7 +155,7 @@ class MockInjector(private val context: Context) {
         }
     }
 
-    private fun buildLocation(provider: String, fix: Fix, utcMs: Long, elapsedNs: Long): Location {
+    private fun buildLocation(provider: String, fix: Fix, utcMs: Long, elapsedNs: Long, more: Bundle?): Location {
         // No reset() here: it would also clear the provider name this Location was created with.
         val location = Location(provider)
         location.latitude = fix.latitude
@@ -166,10 +169,17 @@ class MockInjector(private val context: Context) {
         fix.bearingAccDeg?.let { location.bearingAccuracyDegrees = it }
         location.time = utcMs
         location.elapsedRealtimeNanos = elapsedNs
-        fix.satellites?.let { count ->
-            location.extras = Bundle().apply { putInt("satellites", count.coerceIn(0, 255)) }
-        }
+        location.extras = extras(fix.satellites, more)
         return location
+    }
+
+    /** The customary "satellites" count, plus what [LocationExtras] gathered, in one Bundle. */
+    private fun extras(satelliteCount: Int?, more: Bundle?): Bundle? {
+        if (satelliteCount == null && more == null) return null
+        return Bundle().apply {
+            more?.let { putAll(it) }
+            satelliteCount?.let { putInt("satellites", it.coerceIn(0, 255)) }
+        }
     }
 
     private fun describe(error: Throwable): String = "${error.javaClass.simpleName}: ${error.message}"

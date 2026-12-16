@@ -128,10 +128,14 @@ class ReceiverService : Service() {
 
     private val locationManager: LocationManager by lazy { getSystemService(LocationManager::class.java) }
 
+    /** What the phone reports besides fixes; it rides on every injected location for other apps to read. */
+    private val extras = LocationExtrasBuffer()
+
     private val sessionListener = object : ReceiverSession.Listener {
         override fun onEstablished(session: ReceiverSession) {
             // Candidates are given a short leash until they prove to be our sender.
             session.idleTimeoutMs = WireSession.IDLE_TIMEOUT_MS
+            extras.clear()
             store.lastTarget = currentKey
             store.lastSenderId = session.senderId
             smoother.reset()
@@ -161,6 +165,7 @@ class ReceiverService : Service() {
         override fun onFix(fix: Fix) = handleFix(fix)
 
         override fun onStatus(status: Status) {
+            extras.onStatus(status)
             ReceiverRuntime.update {
                 it.copy(
                     satellitesVisible = status.satellitesVisible,
@@ -173,6 +178,7 @@ class ReceiverService : Service() {
         }
 
         override fun onNmea(sentence: String) {
+            extras.onNmea(sentence)
             synchronized(nmeaTail) {
                 nmeaTail.addLast(sentence)
                 while (nmeaTail.size > NMEA_TAIL) nmeaTail.removeFirst()
@@ -182,12 +188,14 @@ class ReceiverService : Service() {
         }
 
         override fun onSats(sats: Sats) {
+            extras.onSats(sats, SystemClock.elapsedRealtime())
             ReceiverRuntime.update { it.copy(sats = sats.satellites) }
         }
 
         override fun onClosed(session: ReceiverSession, reason: String?) {
             lastClosedSession = session
             lastCloseReason = reason
+            extras.clear()
             if (session.established) {
                 val why = session.peerByeReason?.takeIf { it.isNotBlank() } ?: reason ?: "link closed"
                 // Where the stream stopped says why: with the screen off the radios doze, and a
@@ -412,10 +420,11 @@ class ReceiverService : Service() {
             }
         }
         val latency = current?.rttMs?.takeIf { it >= 0 } ?: 0L
-        var injected = injector.inject(fix, latency)
+        extras.rttMs = latency.toInt()
+        var injected = injector.inject(fix, latency) { extras.take(now) }
         if (!injected && now - lastRegisterAttemptMs > RETRY_REGISTER_MS) {
             ensureMockProviders()
-            injected = injector.inject(fix, latency)
+            injected = injector.inject(fix, latency) { extras.take(now) }
         }
         val injectedNow = injected
         // A network fix only becomes the "current" position when GPS has been silent for a while.
@@ -475,8 +484,9 @@ class ReceiverService : Service() {
             // While smoothing is off the loop only polls for the switch being turned on.
             delay(if (rate == null) SMOOTH_POLL_MS else 1_000L / rate)
             if (rate == null) continue
-            val estimate = smoother.predict(SystemClock.elapsedRealtime()) ?: continue
-            injector.inject(estimate, 0L)
+            val now = SystemClock.elapsedRealtime()
+            val estimate = smoother.predict(now) ?: continue
+            injector.inject(estimate, 0L) { extras.take(now) }
         }
     }
 
