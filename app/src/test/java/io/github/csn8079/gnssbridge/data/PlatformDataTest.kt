@@ -1,7 +1,11 @@
 package io.github.csn8079.gnssbridge.data
 
+import android.view.WindowInsetsController
+import io.github.csn8079.gnssbridge.MainActivity
 import io.github.csn8079.gnssbridge.RobolectricCase
 import io.github.csn8079.gnssbridge.proto.Crypto
+import org.robolectric.Robolectric
+import org.robolectric.annotation.Config
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +118,52 @@ class PrefsPairingStoreTest : RobolectricCase() {
     }
 }
 
+class ThemeModeActivityTest : RobolectricCase() {
+    private val lightIcons
+        get() = (activity.window.insetsController!!.systemBarsAppearance and WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0
+
+    private lateinit var activity: MainActivity
+
+    private fun launch() {
+        activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idleMain()
+    }
+
+    @Test
+    @Config(qualifiers = "notnight")
+    fun followsTheSystemWhileNothingIsChosen() {
+        launch()
+        assertTrue("light system, light palette: dark icons", lightIcons)
+    }
+
+    @Test
+    @Config(qualifiers = "notnight")
+    fun darkOnDemandWhileTheSystemStaysLight() {
+        AppSettings.update { it.copy(themeMode = ThemeMode.DARK) }
+        launch()
+        assertFalse("dark palette: light icons", lightIcons)
+    }
+
+    @Test
+    @Config(qualifiers = "night")
+    fun lightOnDemandWhileTheSystemStaysDark() {
+        AppSettings.update { it.copy(themeMode = ThemeMode.LIGHT) }
+        launch()
+        assertTrue("light palette: dark icons", lightIcons)
+    }
+
+    @Test
+    @Config(qualifiers = "notnight")
+    fun changingTheChoiceRestylesTheOpenActivity() {
+        launch()
+        AppSettings.update { it.copy(themeMode = ThemeMode.DARK) }
+        idleMain()
+        assertFalse(lightIcons)
+        AppSettings.update { it.copy(themeMode = ThemeMode.SYSTEM) }
+        idleMain()
+        assertTrue(lightIcons)
+    }
+}
 class AppSettingsTest : RobolectricCase() {
     @Test
     fun defaultsMatchTheDataClass() {
@@ -147,6 +197,31 @@ class AppSettingsTest : RobolectricCase() {
         AppSettings.reset()
         AppSettings.init(app)
         assertEquals(ConnectMode.AUTO, AppSettings.state.value.connectMode)
+    }
+
+    @Test
+    fun themeChoiceSurvivesAnewProcess() {
+        AppSettings.update { it.copy(themeMode = ThemeMode.DARK) }
+        AppSettings.reset()
+        AppSettings.init(app)
+        assertEquals(ThemeMode.DARK, AppSettings.state.value.themeMode)
+    }
+
+    @Test
+    fun unknownThemeValuesFallBackToTheSystemSetting() {
+        app.getSharedPreferences("settings", 0).edit().putString("theme_mode", "NIGHT_OLD").commit()
+        AppSettings.reset()
+        AppSettings.init(app)
+        assertEquals(ThemeMode.SYSTEM, AppSettings.state.value.themeMode)
+    }
+
+    @Test
+    fun themeChoiceOverridesOrFollowsTheSystem() {
+        for (systemDark in listOf(false, true)) {
+            assertEquals(systemDark, ThemeMode.SYSTEM.isDark(systemDark))
+            assertFalse(ThemeMode.LIGHT.isDark(systemDark))
+            assertTrue(ThemeMode.DARK.isDark(systemDark))
+        }
     }
 
     @Test

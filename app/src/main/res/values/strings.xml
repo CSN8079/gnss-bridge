@@ -237,6 +237,12 @@
     <string name="settings_title">设置</string>
     <string name="settings_subtitle">两个角色共用的选项，改动会立即生效。</string>
     <string name="settings_section_sender">发送端</string>
+    <string name="settings_section_appearance">外观</string>
+    <string name="setting_theme">深色模式</string>
+    <string name="setting_theme_summary">跟随系统的深浅色，或者固定用浅色、深色。</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
     <string name="settings_section_receiver">接收端</string>
     <string name="settings_section_network">网络</string>
     <string name="settings_section_about">关于</string>

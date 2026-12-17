@@ -28,6 +28,7 @@ import io.github.csn8079.gnssbridge.R
 import io.github.csn8079.gnssbridge.data.AppSettings
 import io.github.csn8079.gnssbridge.data.HostPort
 import io.github.csn8079.gnssbridge.data.Prefs
+import io.github.csn8079.gnssbridge.data.ThemeMode
 import io.github.csn8079.gnssbridge.platform.DeviceInfo
 import io.github.csn8079.gnssbridge.receiver.ReceiverRuntime
 import io.github.csn8079.gnssbridge.sender.SenderRuntime
@@ -46,6 +47,18 @@ fun SettingsScreen(reselections: Int = 0) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { ScreenHeader(stringResource(R.string.settings_title), stringResource(R.string.settings_subtitle)) }
+
+        item {
+            SectionCard(title = stringResource(R.string.settings_section_appearance)) {
+                SettingChoice(
+                    title = stringResource(R.string.setting_theme),
+                    summary = stringResource(R.string.setting_theme_summary),
+                    options = ThemeMode.entries.map { it to themeLabel(it) },
+                    selected = prefs.themeMode,
+                    onSelect = { mode -> AppSettings.update { it.copy(themeMode = mode) } },
+                )
+            }
+        }
 
         item {
             SectionCard(title = stringResource(R.string.settings_section_sender)) {
@@ -160,6 +173,15 @@ fun SettingsScreen(reselections: Int = 0) {
 
 @Composable
 private fun intervalLabel(ms: Long): String = stringResource(R.string.value_seconds, ms / 1000.0f)
+
+@Composable
+private fun themeLabel(mode: ThemeMode): String = stringResource(
+    when (mode) {
+        ThemeMode.SYSTEM -> R.string.theme_system
+        ThemeMode.LIGHT -> R.string.theme_light
+        ThemeMode.DARK -> R.string.theme_dark
+    },
+)
 
 @Composable
 private fun NmeaTargetField(current: String) {

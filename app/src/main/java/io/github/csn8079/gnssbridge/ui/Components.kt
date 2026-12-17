@@ -2,7 +2,6 @@ package io.github.csn8079.gnssbridge.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +57,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.csn8079.gnssbridge.R
+import io.github.csn8079.gnssbridge.ui.theme.LocalDarkTheme
 import kotlinx.coroutines.delay
 
 /** Navigation destinations of the single activity. */
@@ -141,7 +141,7 @@ fun ValueRow(firstLabel: String, firstValue: String, secondLabel: String, second
 
 /** Green for "healthy" indicators, adjusted for the dark theme. */
 @Composable
-fun healthyGreen(): Color = if (isSystemInDarkTheme()) HealthyGreenDark else HealthyGreen
+fun healthyGreen(): Color = if (LocalDarkTheme.current) HealthyGreenDark else HealthyGreen
 
 @Composable
 private fun statusColor(ok: Boolean?): Color = when (ok) {

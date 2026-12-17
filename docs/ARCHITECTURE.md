@@ -134,11 +134,11 @@
 
 ## 7. 测试
 
-`gradlew testDebugUnitTest` 运行 146 个测试。
+`gradlew testDebugUnitTest` 运行 162 个测试。
 
 **纯 JVM（88 个）**：`proto` 的字节编解码、帧同步与 CRC、消息、密码学与握手密钥推导、UDP 发现；`FixSmoother`、`RateMeter`、`PinThrottle`、`HostPort`；`ReadableQr`（随机配对码编出来都能被 zxing 自己读回，并固定住一个已知读不回的旧用例）；以及 `SessionTest`，它让真实的 `SenderSession` 和 `ReceiverSession` 在回环 TCP 上跑完整握手，覆盖配对、令牌复用、冒充拒绝、配对码节流、保活与断线、扫码身份核对、迟到的拒绝，以及配对窗口打开期间任何排队的帧都会被拒绝。
 
-**Robolectric（58 个）**：设置和配对数据的持久化、二维码载荷、权限判断（「大致位置」、「使用应用时允许」与「附近设备」的仅限前台模式）、开机与更新后的恢复、服务没运行时忘记配对设备、状态通知被清掉后补回、`MockInjector`，以及 `EndToEndTest`：在同一个进程里启动真实的 `SenderService` 和 `ReceiverService`，经回环 TCP 跑通「手机定位 → 发送 → 加密传输 → 接收 → 模拟注入」。为了让注入真正被验证，测试里给 Robolectric 的 `LocationManager` 加了一个自定义 shadow（`ShadowMockLocationManager`）实现测试提供者接口，并把注入的定位交给对应提供者的监听器。
+**Robolectric（65 个）**：设置和配对数据的持久化、深色模式选择的持久化与系统栏图标颜色、二维码载荷、权限判断（「大致位置」、「使用应用时允许」与「附近设备」的仅限前台模式）、开机与更新后的恢复、服务没运行时忘记配对设备、状态通知被清掉后补回、`MockInjector`，以及 `EndToEndTest`：在同一个进程里启动真实的 `SenderService` 和 `ReceiverService`，经回环 TCP 跑通「手机定位 → 发送 → 加密传输 → 接收 → 模拟注入」。为了让注入真正被验证，测试里给 Robolectric 的 `LocationManager` 加了一个自定义 shadow（`ShadowMockLocationManager`）实现测试提供者接口，并把注入的定位交给对应提供者的监听器。
 
 「交给第三方监听器」这最后一步单独成一个用例（`publishedFixesReachEveryOtherApp`）：Robolectric 会把测试模拟的手机定位交给进程里的**每一个**监听器，而系统又只接受不早于上一个位置的新位置，所以只要发送端服务在跑，注入的副本就永远排在它的原件后面、送不到别的监听器——最初把两者写在同一个用例里的断言，数的其实只是测试自己模拟的手机定位。单独的用例让「手机」直接讲协议，监听器看到的就只有注入的结果。
 

@@ -20,8 +20,23 @@ enum class ConnectMode {
     BLUETOOTH,
 }
 
+/** Light or dark colours, chosen by the user instead of only by the system setting. */
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK;
+
+    /** Whether the dark palette is shown, given whether the system itself is in dark mode. */
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        LIGHT -> false
+        DARK -> true
+    }
+}
+
 /** Everything the user can configure. Values are persisted as individual preference entries. */
 data class Prefs(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** TCP and UDP discovery port used by the sender. */
     val tcpPort: Int = DEFAULT_PORT,
     /** Requested interval between location updates on the phone. */
@@ -71,6 +86,7 @@ data class Prefs(
 object AppSettings {
     private const val FILE = "settings"
     private const val KEY_TCP_PORT = "tcp_port"
+    private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_SENDER_INTERVAL = "sender_interval_ms"
     private const val KEY_SENDER_NETWORK = "sender_include_network"
     private const val KEY_SENDER_BLUETOOTH = "sender_bluetooth"
@@ -124,6 +140,7 @@ object AppSettings {
     private fun read(): Prefs {
         val p = checkNotNull(prefs)
         return Prefs(
+            themeMode = p.getString(KEY_THEME_MODE, null)?.let { name -> ThemeMode.entries.firstOrNull { it.name == name } } ?: ThemeMode.SYSTEM,
             tcpPort = p.getInt(KEY_TCP_PORT, Prefs.DEFAULT_PORT),
             senderIntervalMs = p.getLong(KEY_SENDER_INTERVAL, Prefs().senderIntervalMs),
             senderIncludeNetwork = p.getBoolean(KEY_SENDER_NETWORK, true),
@@ -153,6 +170,7 @@ object AppSettings {
 
     private fun write(prefs: SharedPreferences, v: Prefs) {
         prefs.edit {
+            putString(KEY_THEME_MODE, v.themeMode.name)
             putInt(KEY_TCP_PORT, v.tcpPort)
             putLong(KEY_SENDER_INTERVAL, v.senderIntervalMs)
             putBoolean(KEY_SENDER_NETWORK, v.senderIncludeNetwork)

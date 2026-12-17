@@ -44,8 +44,8 @@ android {
         applicationId = "io.github.csn8079.gnssbridge"
         minSdk = 31
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }

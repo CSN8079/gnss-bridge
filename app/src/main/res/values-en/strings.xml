@@ -239,6 +239,12 @@
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">Options shared by both roles; changes apply immediately.</string>
     <string name="settings_section_sender">Sender</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="setting_theme">Dark mode</string>
+    <string name="setting_theme_summary">Follow the system, or always use light or dark colours.</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
     <string name="settings_section_receiver">Receiver</string>
     <string name="settings_section_network">Network</string>
     <string name="settings_section_about">About</string>
