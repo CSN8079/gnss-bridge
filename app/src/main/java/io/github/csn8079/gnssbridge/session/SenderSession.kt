@@ -58,7 +58,8 @@ class SenderSession(
     log: (String) -> Unit = {},
     idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS,
     private val throttle: PinThrottle? = null,
-) : WireSession(scope, link, log, idleTimeoutMs) {
+    streamIdleTimeoutMs: Long = WireSession.STREAM_IDLE_TIMEOUT_MS,
+) : WireSession(scope, link, log, idleTimeoutMs, streamIdleTimeoutMs) {
 
     sealed interface Event {
         data class Established(val session: SenderSession) : Event

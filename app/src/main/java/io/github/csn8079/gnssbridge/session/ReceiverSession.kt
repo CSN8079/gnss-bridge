@@ -50,7 +50,8 @@ class ReceiverSession(
     idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS,
     /** How often the pairing-code prompt checks that the phone is still there. */
     private val pinKeepaliveMs: Long = PIN_KEEPALIVE_MS,
-) : WireSession(scope, link, log, idleTimeoutMs) {
+    streamIdleTimeoutMs: Long = WireSession.STREAM_IDLE_TIMEOUT_MS,
+) : WireSession(scope, link, log, idleTimeoutMs, streamIdleTimeoutMs) {
 
     interface Listener {
         fun onEstablished(session: ReceiverSession)

@@ -81,6 +81,7 @@ class ReceiverService : Service() {
     /** Reports the device changing networks, the usual reason a stream from the phone stops. */
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var currentNetwork: String? = null
+    private val networkReturn = NetworkReturn()
     private var lastTickAtMs = 0L
     private var lastNotification: String? = null
     private var startedAtMs = 0L
@@ -331,6 +332,7 @@ class ReceiverService : Service() {
         var backoffMs = INITIAL_BACKOFF_MS
         val rejected = LinkedHashSet<String>()
         while (scope.isActive) {
+            DiagLog.i(TAG, "looking for the phone")
             val prefs = AppSettings.state.value
             // A failure from the last cycle stays on screen until something answers: clearing it
             // here would make the advice blink with every retry.
@@ -366,7 +368,11 @@ class ReceiverService : Service() {
                     }
                 }
                 rejected.clear()
-                delay(backoffMs)
+                if (waitForRetry(backoffMs)) {
+                    // The situation changed, so start the backoff over rather than resume it.
+                    backoffMs = INITIAL_BACKOFF_MS
+                    continue
+                }
                 backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
                 continue
             }
@@ -397,7 +403,8 @@ class ReceiverService : Service() {
                 // instead of ringing it twice a second.
                 DiagLog.w(TAG, "the sender refused the session (${lastCloseReason ?: "no reason given"})")
                 ReceiverRuntime.update { it.copy(error = getString(R.string.receiver_error_refused)) }
-                delay(backoffMs)
+                // A refusal is the sender's doing, so even a returning network does not hurry this.
+                waitForRetry(backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
             } else {
                 rejected += candidate.key
@@ -652,6 +659,14 @@ class ReceiverService : Service() {
             ?.notify(Notifications.ID_RECEIVER, Notifications.receiver(this, text))
     }
 
+    /**
+     * Waits before the next attempt, but no longer than it takes for the network to come back:
+     * a tablet whose Wi-Fi dozed or that left the hotspot would otherwise sit out a backoff
+     * that has grown to ten seconds while the phone was unreachable all along. True when the
+     * network ended the wait.
+     */
+    private suspend fun waitForRetry(ms: Long): Boolean = networkReturn.wait(ms)
+
     /** Logs when this device changes networks, which is the usual reason the phone stops answering. */
     private fun watchNetwork() {
         val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
@@ -663,10 +678,16 @@ class ReceiverService : Service() {
                     DiagLog.i("network", "this device is now on $name")
                     currentNetwork = name
                 }
+                // Not "validated": a tablet on the phone's hotspot often has no internet to
+                // validate against, and the phone does not need any to be reachable.
+                val usable = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+                // Wakes a pending wait itself; there is no separate step to forget.
+                if (networkReturn.onNetwork(usable)) DiagLog.i("network", "the network is back; trying the phone again")
             }
 
             override fun onLost(network: Network) {
                 DiagLog.w("network", "this device lost its network (${currentNetwork ?: "?"})")
+                networkReturn.onNetwork(false)
             }
         }
         try {

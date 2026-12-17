@@ -82,6 +82,33 @@ class ReceiverConnector(
         val prefs = request.prefs
         val port = prefs.tcpPort
         val connectivity = connectivityManager ?: return@withContext null
+
+        // 1. The addresses that need no guessing: typed, scanned, or the one that worked last time.
+        //    They go first and over the default route, because asking the system for its networks
+        //    can take seconds just after the Wi-Fi came back, which is exactly when a reconnect
+        //    is due. Tried once; the lists below skip what failed here.
+        val known = ArrayList<Target>()
+        when (prefs.connectMode) {
+            ConnectMode.MANUAL -> HostPort.parse(prefs.manualTarget, port)
+                ?.let { known += Target(it.host, it.port, null, "manual ${it}", trusted = true) }
+
+            ConnectMode.AUTO -> {
+                request.preferredTarget?.let { known += Target(it.host, it.port, null, "QR ${it}", trusted = true) }
+                request.lastTarget?.let { known += Target(it.host, it.port, null, "last ${it}", trusted = true) }
+            }
+
+            ConnectMode.BLUETOOTH -> Unit
+        }
+        val tried = HashSet<String>(request.rejected)
+        for (target in known) {
+            if (!tried.add(target.key)) continue
+            reach(target, request, defaultRouteOnly = true)?.let { return@withContext it }
+        }
+
+        // 2. The gateway of every local network, which is the phone itself when the tablet sits
+        //    on its hotspot, and then whoever answers a discovery broadcast. A gateway is tried
+        //    on its own network even if its address just failed over the default route: a tablet
+        //    with mobile data of its own routes there first.
         val networks = NetUtil.localNetworks(connectivity)
         val targets = ArrayList<Target>()
 
@@ -91,33 +118,20 @@ class ReceiverConnector(
             targets += Target(host, targetPort, network, description, trusted)
         }
 
-        when (prefs.connectMode) {
-            ConnectMode.MANUAL -> HostPort.parse(prefs.manualTarget, port)
-                ?.let { add(it.host, it.port, null, "manual ${it}", trusted = true) }
-
-            ConnectMode.AUTO -> {
-                request.preferredTarget?.let { add(it.host, it.port, null, "QR ${it}", trusted = true) }
-                request.lastTarget?.let { add(it.host, it.port, null, "last ${it}", trusted = true) }
-                for (network in networks) {
-                    for (gateway in NetUtil.gateways(connectivity, network)) {
-                        add(gateway.hostAddress ?: continue, port, network, "gateway ${gateway.hostAddress}", trusted = false)
-                    }
+        if (prefs.connectMode == ConnectMode.AUTO) {
+            for (network in networks) {
+                for (gateway in NetUtil.gateways(connectivity, network)) {
+                    add(gateway.hostAddress ?: continue, port, network, "gateway ${gateway.hostAddress}", trusted = false)
                 }
             }
-
-            ConnectMode.BLUETOOTH -> Unit
         }
 
-        for (target in targets) {
-            request.report(target.description)
-            openTcp(target)?.let { link -> return@withContext candidate(link, target, request) }
-        }
+        for (target in targets) reach(target, request)?.let { return@withContext it }
 
         if (prefs.connectMode == ConnectMode.AUTO && networks.isNotEmpty()) {
             for ((address, name, network) in discover(port, networks, request.rejected)) {
-                request.report("discovered $name at $address")
                 val target = Target(address, port, network, "discovered $name at $address", trusted = false)
-                openTcp(target)?.let { link -> return@withContext candidate(link, target, request) }
+                reach(target, request)?.let { return@withContext it }
             }
         }
 
@@ -140,6 +154,15 @@ class ReceiverConnector(
         null
     }
 
+    /** Dials one address; null when it did not answer in time. */
+    private fun reach(target: Target, request: Request, defaultRouteOnly: Boolean = false): Candidate? {
+        request.report(target.description)
+        DiagLog.i(TAG, "trying $target.description")
+        val link = openTcp(target, defaultRouteOnly) ?: return null
+        DiagLog.i(TAG, "reached ${target.key} via ${link.transport}")
+        return candidate(link, target, request)
+    }
+
     private fun candidate(link: Link, target: Target, request: Request): Candidate {
         // Trusted addresses get the normal grace period; guessed ones should fail fast so that
         // the next candidate gets its turn.
@@ -151,13 +174,15 @@ class ReceiverConnector(
         return Candidate(target.key, target.description, session)
     }
 
-    /** Tries the pinned network first, then every local network, then the default route. */
-    private fun openTcp(target: Target): Link? {
-        val routes: List<Network?> = if (target.network != null) {
-            listOf(target.network)
-        } else {
-            val local = connectivityManager?.let { NetUtil.localNetworks(it) } ?: emptyList()
-            local + listOf(null)
+    /**
+     * Tries the pinned network first, then every local network, then the default route. With
+     * [defaultRouteOnly] it dials over the default route alone, without asking what networks exist.
+     */
+    private fun openTcp(target: Target, defaultRouteOnly: Boolean = false): Link? {
+        val routes: List<Network?> = when {
+            target.network != null -> listOf(target.network)
+            defaultRouteOnly -> listOf(null)
+            else -> connectivityManager?.let { NetUtil.localNetworks(it) }?.plus(listOf(null)) ?: listOf(null)
         }
         for (network in routes) {
             val socket = try {
@@ -171,7 +196,6 @@ class ReceiverConnector(
                 socket.connect(InetSocketAddress(target.host, target.port), CONNECT_TIMEOUT_MS)
                 // Backstop only; the session watchdog is the real timeout.
                 socket.soTimeout = SOCKET_TIMEOUT_MS
-                DiagLog.i(TAG, "connected to ${target.key}")
                 return TcpLink(socket, "TCP ${target.key}")
             } catch (e: IOException) {
                 runCatching { socket.close() }

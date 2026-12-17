@@ -32,6 +32,14 @@ abstract class WireSession(
     protected val log: (String) -> Unit,
     /** Silence longer than this ends the session. */
     idleTimeoutMs: Long = IDLE_TIMEOUT_MS,
+    /**
+     * Silence that ends an *established* session. Shorter than [idleTimeoutMs], which mainly
+     * covers the handshake and the pairing prompt: once the stream runs both sides speak at
+     * least every couple of seconds, so a longer silence means the link is dead even though the
+     * socket is not (a radio that dozed, a network path that quietly went away), and the sooner
+     * the session is dropped the sooner the receiver reconnects.
+     */
+    private val streamIdleTimeoutMs: Long = STREAM_IDLE_TIMEOUT_MS,
 ) {
     /**
      * True once the handshake succeeded. Until then the peer is in the middle of a strict
@@ -153,12 +161,15 @@ abstract class WireSession(
         runCatching { link.close() }.onFailure { log("${link.description}: close failed ($it)") }
     }
 
+    /** The silence that ends the session right now; see [streamIdleTimeoutMs]. */
+    private fun idleTimeout(): Long = if (established) minOf(idleTimeoutMs, streamIdleTimeoutMs) else idleTimeoutMs
+
     protected fun launchWatchdog(): Job = scope.launch {
         while (isActive) {
             delay(WATCHDOG_PERIOD_MS)
             if (closed) break
-            if (nowMs() - lastActivityMs > idleTimeoutMs) {
-                log("${link.description}: peer silent for ${idleTimeoutMs / 1000} s")
+            if (nowMs() - lastActivityMs > idleTimeout()) {
+                log("${link.description}: peer silent for ${describe(idleTimeout())}")
                 close()
                 break
             }
@@ -167,8 +178,17 @@ abstract class WireSession(
 
     companion object {
         const val IDLE_TIMEOUT_MS = 20_000L
+
+        /**
+         * Silence that ends an established session. Both sides speak at least every 2 s while a
+         * stream runs (the sender's status and ping, the receiver's ping), so this is four
+         * missed turns; a radio waking from power save costs well under that.
+         */
+        const val STREAM_IDLE_TIMEOUT_MS = 8_000L
         const val OUTBOX_CAPACITY = 512
         private const val WATCHDOG_PERIOD_MS = 1_000L
         private const val DRAIN_TIMEOUT_MS = 300L
+
+        fun describe(ms: Long): String = if (ms % 1_000 == 0L) "${ms / 1_000} s" else "$ms ms"
     }
 }

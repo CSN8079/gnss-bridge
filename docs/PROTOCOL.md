@@ -207,10 +207,10 @@ gnssbridge://pair?i=<发送端 id>&a=<主机:端口>&p=<6 位配对码>
 |---|---|---|
 | TCP 连接超时 | 1.2 s | `ReceiverConnector` |
 | socket 读超时（兜底） | 30 s | `ReceiverConnector` |
-| 空闲看门狗 | 20 s | `WireSession` |
+| 空闲看门狗 | 握手和配对期间 20 s；流建立之后 8 s（流中两端每 1–2 s 必有报文） | `WireSession` |
 | 未验证候选地址的宽限 | 5 s | `ReceiverConnector` |
 | 自动发现等待 | ≤ 1.2 s | `ReceiverConnector` |
-| 重连退避 | 1 s 起，翻倍，上限 10 s | `ReceiverService` |
+| 重连退避 | 1 s 起，翻倍，上限 10 s；网络从无到有时立即重试并归零 | `ReceiverService`、`NetworkReturn` |
 | 每条连接的配对码尝试 | 5 次 | `SenderSession` |
 | 配对码节流 | 10 分钟内 8 次 → 暂停 1 分钟，逐次翻倍，上限 30 分钟 | `PinThrottle` |
 | 配对期间心跳 | 5 s | `ReceiverSession` |

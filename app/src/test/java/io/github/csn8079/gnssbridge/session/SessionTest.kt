@@ -124,14 +124,17 @@ class SessionTest {
         val senderClosures = ChannelBox<String?>()
         val senderLog = CopyOnWriteArrayList<String>()
 
-        fun startSender(idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS): Deferred<Unit> = scope.async(Dispatchers.IO) {
+        fun startSender(
+            idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS,
+            streamIdleTimeoutMs: Long = WireSession.STREAM_IDLE_TIMEOUT_MS,
+        ): Deferred<Unit> = scope.async(Dispatchers.IO) {
             val link = loops.last().acceptLink()
             SenderSession(scope, link, senderId, SENDER_NAME, { pin }, senderTokens, { event ->
                 when (event) {
                     is SenderSession.Event.Established -> senderSessions += event.session
                     is SenderSession.Event.Closed -> senderClosures.add(event.reason)
                 }
-            }, { senderLog += it }, idleTimeoutMs, throttle).run()
+            }, { senderLog += it }, idleTimeoutMs, throttle, streamIdleTimeoutMs).run()
         }
 
         fun startReceiver(
@@ -140,11 +143,13 @@ class SessionTest {
             idleTimeoutMs: Long = WireSession.IDLE_TIMEOUT_MS,
             pinKeepaliveMs: Long = ReceiverSession.PIN_KEEPALIVE_MS,
             scannedSenderId: String? = null,
+            streamIdleTimeoutMs: Long = WireSession.STREAM_IDLE_TIMEOUT_MS,
         ): ReceiverHandle {
             val listener = RecordingListener()
             val session = ReceiverSession(
                 scope, loops.last().connectLink(), RECEIVER_ID, RECEIVER_NAME, receiverTokens,
                 expectedSenderId, scannedSenderId, requestPin, listener, {}, idleTimeoutMs, pinKeepaliveMs,
+                streamIdleTimeoutMs,
             )
             val job = scope.async(Dispatchers.IO) { session.run() }
             return ReceiverHandle(session, listener, job)
@@ -464,7 +469,7 @@ class SessionTest {
             }, pinKeepaliveMs = 60_000)
 
             withTimeout(SHORT_IDLE_MS + 5_000) { senderJob.await() }
-            assertTrue(h.senderLog.any { it.contains("peer silent for ${SHORT_IDLE_MS / 1000} s") })
+            assertTrue(h.senderLog.any { it.contains("peer silent for ${WireSession.describe(SHORT_IDLE_MS)}") })
             assertTrue(h.senderTokens.receivers().isEmpty())
             receiver.job.cancel()
         }
@@ -561,6 +566,70 @@ class SessionTest {
             withTimeout(TIMEOUT) { job.await() }
             peer.close()
         }
+    }
+
+    /** Both sides already hold each other's token, as after one pairing. */
+    private fun prePair(h: Harness) {
+        val token = Crypto.randomToken()
+        h.senderTokens.putReceiver(RECEIVER_ID, token, RECEIVER_NAME)
+        h.receiverTokens.putSender(SENDER_ID, token, SENDER_NAME)
+    }
+
+    /**
+     * A link can die without the socket noticing: a radio that dozed, a path that quietly went
+     * away. On the phone this showed up as a stream that stopped and only came back 20 s later.
+     * Once established, a silence is treated as dead after the short stream timeout, while the
+     * handshake keeps the long one.
+     */
+    @Test
+    fun anEstablishedStreamIsGivenUpSoonerThanAHalfOpenHandshake() = runBlocking {
+        loops += Loopback()
+        val h = Harness()
+        prePair(h)
+        val senderJob = h.startSender(idleTimeoutMs = 30_000, streamIdleTimeoutMs = 400)
+        val receiver = h.startReceiver({ null }, expectedSenderId = SENDER_ID, idleTimeoutMs = 30_000, streamIdleTimeoutMs = 400)
+        withTimeout(TIMEOUT) { receiver.listener.up.await() }
+
+        // Nobody streams and nobody pings: an established session must not sit on the socket for long.
+        val startedAt = System.nanoTime()
+        assertNotNull(withTimeout(TIMEOUT) { receiver.listener.down.await() })
+        assertNotNull(awaitUntil { h.senderClosures.get(0) })
+        val takenMs = (System.nanoTime() - startedAt) / 1_000_000
+        assertTrue("stream silence noticed after $takenMs ms", takenMs < 3_000)
+        withTimeout(TIMEOUT) { senderJob.await() }
+        assertTrue(h.senderLog.any { it.contains("peer silent for 400 ms") })
+
+        // The handshake itself is still given the long grace period, so that a slow peer is not
+        // cut off while it is working on the pairing.
+        loops += Loopback()
+        val quiet = Harness()
+        val patient = quiet.startSender(idleTimeoutMs = 30_000, streamIdleTimeoutMs = 400)
+        val halfOpen = loops.last().connectLink()
+        delay(3_000)
+        assertEquals("a handshake is not dropped after 3 s", 0, quiet.senderClosures.size)
+        halfOpen.close()
+        withTimeout(TIMEOUT) { patient.await() }
+    }
+
+    @Test
+    fun aLiveStreamIsNotDisturbedByTheShorterTimeout() = runBlocking {
+        loops += Loopback()
+        val h = Harness()
+        prePair(h)
+        val senderJob = h.startSender(streamIdleTimeoutMs = 400)
+        val receiver = h.startReceiver({ null }, expectedSenderId = SENDER_ID, streamIdleTimeoutMs = 400)
+        withTimeout(TIMEOUT) { receiver.listener.up.await() }
+        // Both sides speak every 200 ms, as the services do every one to two seconds.
+        repeat(15) {
+            h.senderSessions.last().sendFix(sampleFix(it.toLong()))
+            receiver.session.ping()
+            delay(200)
+        }
+        assertTrue(receiver.session.isOpen)
+        assertTrue(h.senderSessions.last().isOpen)
+        assertEquals(15, receiver.listener.fixes.size)
+        receiver.session.close()
+        withTimeout(TIMEOUT) { senderJob.await() }
     }
 
     @Test
