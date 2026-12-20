@@ -20,6 +20,17 @@ val keystoreProperties = Properties().apply {
 }
 val hasReleaseKeystore = keystoreProperties.getProperty("storeFile") != null
 
+// What the APK was built from, for the in-app update check: the commit and whether the working
+// tree had uncommitted changes. Read at configuration time; "unknown" when git cannot answer.
+val gitCommit: String = runCatching {
+    val sha = providers.exec { commandLine("git", "rev-parse", "HEAD"); workingDir = rootDir }.standardOutput.asText.get().trim()
+    if (sha.matches(Regex("[0-9a-f]{40}"))) sha else "unknown"
+}.getOrDefault("unknown")
+val gitDirty: Boolean = runCatching {
+    providers.exec { commandLine("git", "status", "--porcelain", "--untracked-files=no"); workingDir = rootDir }
+        .standardOutput.asText.get().isNotBlank()
+}.getOrDefault(false)
+
 // On Windows the JDK launcher decodes "@" argument files in the platform's native encoding
 // while Gradle writes the test worker's classpath file as UTF-8. Under a non-ASCII repository
 // path (this project may live in "GNSS流转") the worker then cannot find the test classes.
@@ -44,8 +55,12 @@ android {
         applicationId = "io.github.csn8079.gnssbridge"
         minSdk = 31
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.2.1"
+        versionCode = 6
+        // Overridable only to rehearse an upgrade: build with -PgnssBridge.versionName=1.0.0 and
+        // the app's update box sees the real releases as newer.
+        versionName = providers.gradleProperty("gnssBridge.versionName").orElse("1.3.0").get()
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("boolean", "GIT_DIRTY", gitDirty.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }

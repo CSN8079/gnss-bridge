@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -237,10 +238,26 @@ private fun AboutCard() {
         // One under the other: model names can be long, and side by side they get cut off on phones.
         LabeledValue(stringResource(R.string.label_version), BuildConfig.VERSION_NAME, Modifier.fillMaxWidth())
         LabeledValue(stringResource(R.string.label_device), DeviceInfo.model, Modifier.fillMaxWidth())
+        LinkValue(
+            stringResource(R.string.about_repo_label),
+            stringResource(R.string.about_repo_value),
+            REPO_URL,
+            Modifier.fillMaxWidth(),
+        )
+        LinkValue(
+            stringResource(R.string.about_author_label),
+            stringResource(R.string.about_author_value),
+            AUTHOR_URL,
+            Modifier.fillMaxWidth(),
+        )
         Text(stringResource(R.string.about_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { SystemScreens.openAppDetails(context) }) { Text(stringResource(R.string.action_app_details)) }
             TextButton(onClick = { SystemScreens.openDeveloperOptions(context) }) { Text(stringResource(R.string.action_developer_options)) }
         }
+        HorizontalDivider()
+        // The About card is the only place this lives, so the check runs from here.
+        LabeledValue(stringResource(R.string.about_build_commit), builtFromText(BuildConfig.GIT_COMMIT, BuildConfig.GIT_DIRTY), Modifier.fillMaxWidth())
+        UpdateBox()
     }
 }
