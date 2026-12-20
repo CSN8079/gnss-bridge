@@ -76,7 +76,8 @@ fun UpdateBox() {
                 stringResource(R.string.update_downloading, if (state.total > 0) (state.received * 100 / state.total).toInt() else 0),
                 stringResource(R.string.update_received, megabytes(state.received), if (state.total > 0) megabytes(state.total) else "?"),
             )
-            is UpdateUi.Downloaded -> Headline(true, stringResource(R.string.update_release_new, state.release.tag), null)
+            // Neutral dot: a file waiting to be installed is neither good nor bad news.
+            is UpdateUi.Downloaded -> Headline(null, stringResource(R.string.update_release_new, state.release.tag), null)
             is UpdateUi.DownloadFailed -> Headline(false, stringResource(R.string.update_download_failed, state.message), null)
         }
         StatusRow(
